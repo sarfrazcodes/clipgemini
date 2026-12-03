@@ -346,6 +346,10 @@ export function TimelinePanel({
                           ? "Slide R"
                           : clip.transition.type === "circle_open"
                           ? "Circle"
+                          : clip.transition.type === "flash_white"
+                          ? "Flash W"
+                          : clip.transition.type === "flash_black"
+                          ? "Flash B"
                           : "Radial"}
                       </span>
                     )}

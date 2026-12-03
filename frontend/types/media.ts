@@ -14,6 +14,7 @@ export interface MediaAsset {
   audio_codec: string | null;
   container_format: string | null;
   upload_status: string;
+  asset_role?: string;
   has_thumbnail: boolean;
   created_at: string;
 }

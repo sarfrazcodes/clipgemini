@@ -9,13 +9,16 @@ import { TimelinePanel } from "@/components/studio/timeline-panel";
 import { VideoPreviewPanel } from "@/components/studio/video-preview-panel";
 import { CaptionEditorPanel } from "@/components/studio/caption-editor-panel";
 import { CopilotPanel } from "@/components/studio/copilot-panel";
-import { AutoEditModal } from "@/components/studio/auto-edit-modal";
+import { BrandPromoModal } from "@/components/studio/brand-promo-modal";
+import { CreativeBriefModal } from "@/components/studio/creative-brief-modal";
+import { ViralReelModal } from "@/components/studio/viral-reel-modal";
 import { RenderPanel } from "@/components/editor/render-panel";
 import { VideoPreviewModal } from "@/components/preview/video-preview-modal";
 import { apiClient } from "@/services/api";
 import { useStudioStore } from "@/stores/studio-store";
 import type { VideoAnalysis } from "@/types/analysis";
 import type { MusicAnalysisRead } from "@/types/auto-edit";
+import type { ProjectCreativeBriefRead } from "@/types/creative-brief";
 import type { CopilotMessageRead } from "@/types/copilot";
 import type { EditingPlanRead } from "@/types/editing-plan";
 import type { MediaAsset } from "@/types/media";
@@ -46,7 +49,10 @@ export default function ProjectStudioPage() {
   const [loading, setLoading] = useState(true);
   const [showCaptionsEditor, setShowCaptionsEditor] = useState(false);
   const [showAutoEditModal, setShowAutoEditModal] = useState(false);
+  const [showBriefModal, setShowBriefModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [creativeBrief, setCreativeBrief] =
+    useState<ProjectCreativeBriefRead | null>(null);
   const [musicAnalysis, setMusicAnalysis] = useState<MusicAnalysisRead | null>(
     null
   );
@@ -90,7 +96,7 @@ export default function ProjectStudioPage() {
   const loadWorkspace = useCallback(async () => {
     if (!projectId) return;
     try {
-      const [proj, media, analysisRes, transcriptRes, plans, jobs, chatHist] =
+      const [proj, media, analysisRes, transcriptRes, plans, jobs, chatHist, brief] =
         await Promise.all([
           apiClient.getProject(projectId),
           apiClient.listProjectAssets(projectId),
@@ -99,10 +105,12 @@ export default function ProjectStudioPage() {
           apiClient.listEditingPlans(projectId),
           apiClient.listProjectRenderJobs(projectId),
           apiClient.getCopilotHistory(projectId),
+          apiClient.getCreativeBrief(projectId),
         ]);
 
       setProject(proj);
       setAssets(media);
+      setCreativeBrief(brief);
 
       const aMap: Record<string, VideoAnalysis> = {};
       for (const a of analysisRes.analyses) aMap[a.asset_id] = a;
@@ -293,10 +301,12 @@ export default function ProjectStudioPage() {
     <div className="flex h-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100">
       <StudioToolbar
         projectName={project?.name ?? "ClipGemini Studio"}
+        creativeMode={creativeBrief?.creative_mode ?? "viral_reel"}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
+        onOpenCreativeBrief={() => setShowBriefModal(true)}
         onOpenAutoEdit={() => setShowAutoEditModal(true)}
         onOpenExport={() => setShowExportModal(true)}
         onTogglePlay={() => setIsPlaying(!isPlaying)}
@@ -379,6 +389,7 @@ export default function ProjectStudioPage() {
             >
               <CopilotPanel
                 projectId={projectId}
+                creativeMode={creativeBrief?.creative_mode ?? "viral_reel"}
                 messages={copilotMessages}
                 onMessagesChange={setCopilotMessages}
               />
@@ -387,32 +398,57 @@ export default function ProjectStudioPage() {
         )}
       </div>
 
-      {/* AI Auto Edit Director Modal */}
-      {showAutoEditModal && projectId && (
-        <AutoEditModal
+      {/* Creative Brief & Mode Modal */}
+      {showBriefModal && projectId && creativeBrief && (
+        <CreativeBriefModal
           projectId={projectId}
-          assets={assets}
-          analysesByAssetId={analysesByAssetId}
-          onAnalyzeAsset={async (aid) => {
-            const res = await apiClient.analyzeAsset(aid);
-            setAnalysesByAssetId((prev) => ({ ...prev, [aid]: res }));
-          }}
-          onCompleted={(result, analyzedMusic) => {
-            setLatestPlanRead(result.plan);
-            applyRemotePlan(result.plan);
-            if (analyzedMusic) setMusicAnalysis(analyzedMusic);
-            setShowAutoEditModal(false);
-            if (result.render_job_id) {
-              void apiClient
-                .listProjectRenderJobs(projectId)
-                .then(setRenderJobs)
-                .catch(() => {});
-              setShowExportModal(true);
-            }
-          }}
-          onClose={() => setShowAutoEditModal(false)}
+          brief={creativeBrief}
+          hasUnsavedTimelineEdits={dirty}
+          onUpdated={(updated) => setCreativeBrief(updated)}
+          onClose={() => setShowBriefModal(false)}
         />
       )}
+
+      {/* AI Auto Edit / Brand Promo Director Modal */}
+      {showAutoEditModal &&
+        projectId &&
+        (creativeBrief?.creative_mode === "brand_promo" ? (
+          <BrandPromoModal
+            projectId={projectId}
+            assets={assets}
+            onCompleted={(result) => {
+              setLatestPlanRead(result.plan);
+              applyRemotePlan(result.plan);
+              setShowAutoEditModal(false);
+              if (result.render_job_id) {
+                void apiClient
+                  .listProjectRenderJobs(projectId)
+                  .then(setRenderJobs)
+                  .catch(() => {});
+                setShowExportModal(true);
+              }
+            }}
+            onClose={() => setShowAutoEditModal(false)}
+          />
+        ) : (
+          <ViralReelModal
+            projectId={projectId}
+            assets={assets}
+            onCompleted={(result) => {
+              setLatestPlanRead(result.plan);
+              applyRemotePlan(result.plan);
+              setShowAutoEditModal(false);
+              if (result.render_job_id) {
+                void apiClient
+                  .listProjectRenderJobs(projectId)
+                  .then(setRenderJobs)
+                  .catch(() => {});
+                setShowExportModal(true);
+              }
+            }}
+            onClose={() => setShowAutoEditModal(false)}
+          />
+        ))}
 
       {/* Export / Render Modal */}
       {showExportModal && (

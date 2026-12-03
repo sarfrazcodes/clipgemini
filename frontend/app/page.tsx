@@ -34,34 +34,47 @@ export default function LandingPage() {
       </header>
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-6 py-20">
-        <div className="max-w-3xl space-y-6">
-          <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/80 px-3 py-1 text-xs font-medium text-zinc-300">
-            <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-            Conversational Video Editing Studio
+        <div className="grid items-center gap-12 lg:grid-cols-[1.2fr_0.8fr]">
+          <div className="max-w-3xl space-y-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/80 px-3 py-1 text-xs font-medium text-zinc-300">
+              <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+              Conversational Video Editing Studio
+            </div>
+
+            <h1 className="text-4xl font-semibold tracking-tight text-zinc-50 sm:text-5xl">
+              Direct your cut in plain language. Render with precision.
+            </h1>
+
+            <p className="max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
+              Upload raw camera clips, describe the story, pacing, and tone you
+              want, and let ClipGemini assemble a structured editing plan you can
+              inspect and refine conversationally.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <Link href="/dashboard">
+                <Button size="lg">
+                  Launch Workspace
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </Link>
+              <Link href="/dashboard">
+                <Button variant="outline" size="lg">
+                  View Projects
+                </Button>
+              </Link>
+            </div>
           </div>
 
-          <h1 className="text-4xl font-semibold tracking-tight text-zinc-50 sm:text-5xl">
-            Direct your cut in plain language. Render with precision.
-          </h1>
-
-          <p className="max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
-            Upload raw camera clips, describe the story, pacing, and tone you
-            want, and let ClipGemini assemble a structured editing plan you can
-            inspect and refine conversationally.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Link href="/dashboard">
-              <Button size="lg">
-                Launch Workspace
-                <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
-            <Link href="/dashboard">
-              <Button variant="outline" size="lg">
-                View Projects
-              </Button>
-            </Link>
+          <div className="flex justify-center lg:justify-end">
+            <div className="w-full max-w-sm rounded-3xl border border-zinc-800/80 bg-white p-6 shadow-2xl shadow-blue-950/30">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/branding/clipgemini-logo.png"
+                alt="ClipGemini — AI-powered reel editing"
+                className="h-auto w-full object-contain"
+              />
+            </div>
           </div>
         </div>
 

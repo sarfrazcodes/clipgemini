@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { apiClient } from "@/services/api";
 import { useStudioStore } from "@/stores/studio-store";
 import type { VideoAnalysis } from "@/types/analysis";
+import { ASSET_ROLE_OPTIONS } from "@/types/creative-brief";
 import type { MediaAsset } from "@/types/media";
 import type { TranscriptionRead } from "@/types/transcription";
 import { cn } from "@/lib/utils";
@@ -290,6 +291,22 @@ export function MediaLibraryPanel({
                         <span className="text-blue-400">· CC</span>
                       )}
                     </div>
+                    <select
+                      value={asset.asset_role || "other"}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={async (e) => {
+                        const nextRole = e.target.value;
+                        await apiClient.updateAssetRole(asset.id, nextRole);
+                        onAssetsChanged();
+                      }}
+                      className="mt-1 w-full rounded border border-zinc-800 bg-[#111114] px-1.5 py-0.5 text-[10px] text-zinc-300"
+                    >
+                      {ASSET_ROLE_OPTIONS.map((r) => (
+                        <option key={r.value} value={r.value}>
+                          Role: {r.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="flex shrink-0 flex-col gap-1">

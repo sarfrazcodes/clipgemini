@@ -23,11 +23,29 @@ import type {
   AutoEditResponse,
   MusicAnalysisRead,
 } from "@/types/auto-edit";
+import type { BrandPromoRequest, BrandPromoResponse } from "@/types/brand-promo";
+import type { ViralReelRequest, ViralReelResponse } from "@/types/viral-reel";
+import type {
+  CreativeMode,
+  ProjectCreativeBriefRead,
+  ProjectCreativeBriefUpdate,
+  StudioConversationRead,
+} from "@/types/creative-brief";
 import type { RenderJobCreateInput, RenderJobRead } from "@/types/render";
 import type {
   ProjectTranscriptionsResponse,
   TranscriptionRead,
 } from "@/types/transcription";
+import type {
+  AutoCreateReelRequest,
+  AutoCreateReelResponse,
+  CopilotSuggestionsResponse,
+  GitHubRepoAnalysisRead,
+  StorageHealthRead,
+  StudioAssetRequestRead,
+  TtsGenerateResponse,
+  TtsVoiceRead,
+} from "@/types/cloud-ai";
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
@@ -322,6 +340,106 @@ export const apiClient = {
     request<MusicAnalysisRead>(`/api/v1/assets/${assetId}/music-analysis`),
   runAutoEdit: (projectId: string, payload: AutoEditRequest) =>
     request<AutoEditResponse>(`/api/v1/projects/${projectId}/auto-edit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  runBrandPromo: (projectId: string, payload: BrandPromoRequest) =>
+    request<BrandPromoResponse>(`/api/v1/projects/${projectId}/brand-promo`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  runViralReel: (projectId: string, payload: ViralReelRequest) =>
+    request<ViralReelResponse>(`/api/v1/projects/${projectId}/viral-reel`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getCreativeBrief: (projectId: string) =>
+    request<ProjectCreativeBriefRead>(
+      `/api/v1/projects/${projectId}/creative-brief`
+    ),
+  updateCreativeBrief: (
+    projectId: string,
+    payload: ProjectCreativeBriefUpdate
+  ) =>
+    request<ProjectCreativeBriefRead>(
+      `/api/v1/projects/${projectId}/creative-brief`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateCreativeMode: (projectId: string, creativeMode: CreativeMode) =>
+    request<ProjectCreativeBriefRead>(
+      `/api/v1/projects/${projectId}/creative-mode`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ creative_mode: creativeMode }),
+      }
+    ),
+  getStudioConversation: (projectId: string) =>
+    request<StudioConversationRead>(
+      `/api/v1/projects/${projectId}/studio-conversation`
+    ),
+  updateAssetRole: (assetId: string, assetRole: string) =>
+    request<MediaAsset>(`/api/v1/assets/${assetId}/role`, {
+      method: "PATCH",
+      body: JSON.stringify({ asset_role: assetRole }),
+    }),
+  getStorageHealth: () => request<StorageHealthRead>("/api/health/storage"),
+  listAssetRequests: (projectId: string, status?: string) =>
+    request<StudioAssetRequestRead[]>(
+      `/api/v1/projects/${projectId}/asset-requests${
+        status ? `?status=${encodeURIComponent(status)}` : ""
+      }`
+    ),
+  fulfillAssetRequest: (requestId: string, assetIds: string[]) =>
+    request<StudioAssetRequestRead>(
+      `/api/v1/asset-requests/${requestId}/fulfill`,
+      {
+        method: "POST",
+        body: JSON.stringify({ asset_ids: assetIds }),
+      }
+    ),
+  skipAssetRequest: (requestId: string) =>
+    request<StudioAssetRequestRead>(
+      `/api/v1/asset-requests/${requestId}/skip`,
+      { method: "POST" }
+    ),
+  getCopilotSuggestions: (projectId: string) =>
+    request<CopilotSuggestionsResponse>(
+      `/api/v1/projects/${projectId}/copilot/suggestions`
+    ),
+  autoCreateReel: (projectId: string, payload: AutoCreateReelRequest) =>
+    request<AutoCreateReelResponse>(
+      `/api/v1/projects/${projectId}/auto-create-reel`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  analyzeGithubRepo: (projectId: string, repoUrl: string, force = false) =>
+    request<GitHubRepoAnalysisRead>(
+      `/api/v1/projects/${projectId}/github-repo`,
+      {
+        method: "POST",
+        body: JSON.stringify({ repo_url: repoUrl, force }),
+      }
+    ),
+  getGithubRepo: (projectId: string) =>
+    request<GitHubRepoAnalysisRead>(
+      `/api/v1/projects/${projectId}/github-repo`
+    ),
+  listTtsVoices: () => request<TtsVoiceRead[]>("/api/v1/tts/voices"),
+  generateTts: (
+    projectId: string,
+    payload: {
+      text: string;
+      voice_id?: string;
+      model_id?: string;
+      filename_prefix?: string;
+    }
+  ) =>
+    request<TtsGenerateResponse>(`/api/v1/projects/${projectId}/tts`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

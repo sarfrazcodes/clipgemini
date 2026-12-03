@@ -22,13 +22,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { useStudioStore } from "@/stores/studio-store";
 import type { AspectRatioOption } from "@/types/editing-plan";
+import type { CreativeMode } from "@/types/creative-brief";
 
 interface StudioToolbarProps {
   projectName: string;
+  creativeMode?: CreativeMode;
   leftOpen: boolean;
   rightOpen: boolean;
   onToggleLeft: () => void;
   onToggleRight: () => void;
+  onOpenCreativeBrief: () => void;
   onOpenAutoEdit: () => void;
   onOpenExport: () => void;
   onTogglePlay: () => void;
@@ -36,10 +39,12 @@ interface StudioToolbarProps {
 
 export function StudioToolbar({
   projectName,
+  creativeMode = "viral_reel",
   leftOpen,
   rightOpen,
   onToggleLeft,
   onToggleRight,
+  onOpenCreativeBrief,
   onOpenAutoEdit,
   onOpenExport,
   onTogglePlay,
@@ -197,6 +202,19 @@ export function StudioToolbar({
           <option value="16:9">16:9 Landscape</option>
           <option value="1:1">1:1 Square</option>
         </select>
+
+        <button
+          type="button"
+          onClick={onOpenCreativeBrief}
+          title="Edit Creative Mode & Brief"
+          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+            creativeMode === "brand_promo"
+              ? "border-purple-500/40 bg-purple-500/15 text-purple-300 hover:bg-purple-500/25"
+              : "border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25"
+          }`}
+        >
+          {creativeMode === "brand_promo" ? "Brand Promo" : "Viral Reel"}
+        </button>
 
         <Button
           type="button"

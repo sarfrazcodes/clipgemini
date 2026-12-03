@@ -1,13 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Bot, Loader2, Send, Sparkles } from "lucide-react";
+import { AlertCircle, Bot, Loader2, Send, Sparkles, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/services/api";
 import { useStudioStore } from "@/stores/studio-store";
 import type { CopilotMessageRead } from "@/types/copilot";
+import type { CreativeMode } from "@/types/creative-brief";
+import type {
+  CopilotSuggestionItem,
+  StudioAssetRequestRead,
+} from "@/types/cloud-ai";
 
-const SUGGESTED_COMMANDS = [
+const VIRAL_COMMANDS = [
   "Add captions in Bold style",
   "Change aspect ratio to 9:16",
   "Make the first clip shorter",
@@ -15,25 +20,96 @@ const SUGGESTED_COMMANDS = [
   "Change aspect ratio to 16:9",
 ];
 
+const BRAND_COMMANDS = [
+  "Lead with our product demo",
+  "Add Bold feature callouts",
+  "Change aspect ratio to 16:9",
+  "Keep captions clear and minimal",
+];
+
 interface CopilotPanelProps {
   projectId: string;
+  creativeMode?: CreativeMode;
   messages: CopilotMessageRead[];
   onMessagesChange: React.Dispatch<React.SetStateAction<CopilotMessageRead[]>>;
 }
 
 export function CopilotPanel({
   projectId,
+  creativeMode = "viral_reel",
   messages,
   onMessagesChange,
 }: CopilotPanelProps) {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [autoCreating, setAutoCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<CopilotSuggestionItem[]>([]);
+  const [assetRequests, setAssetRequests] = useState<StudioAssetRequestRead[]>([]);
   const sendingRef = useRef(false);
   const reqSeqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const { dirty, commitSave, applyRemotePlan } = useStudioStore();
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiClient.getCopilotSuggestions(projectId).catch(() => null),
+      apiClient.listAssetRequests(projectId, "pending").catch(() => []),
+    ]).then(([sugRes, reqs]) => {
+      if (!active) return;
+      if (sugRes?.suggestions?.length) {
+        setSuggestions(
+          sugRes.suggestions.map((s) =>
+            typeof s === "string"
+              ? { label: s, prompt: s, category: "smart" }
+              : s
+          )
+        );
+      }
+      setAssetRequests(reqs);
+    });
+    return () => {
+      active = false;
+    };
+  }, [projectId, messages.length, creativeMode]);
+
+  async function handleSkipRequest(requestId: string) {
+    try {
+      await apiClient.skipAssetRequest(requestId);
+      setAssetRequests((prev) => prev.filter((r) => r.id !== requestId));
+    } catch {
+      // ignore non-critical skip error
+    }
+  }
+
+  async function handleAutoCreateReel() {
+    if (sendingRef.current || autoCreating) return;
+    setAutoCreating(true);
+    setError(null);
+    try {
+      const res = await apiClient.autoCreateReel(projectId, {
+        include_captions: true,
+      });
+      const plan = await apiClient.getLatestEditingPlan(projectId);
+      if (plan) {
+        applyRemotePlan(plan);
+      }
+      if (res.soundtrack_request_created) {
+        setAssetRequests((prev) => [
+          res.soundtrack_request_created!,
+          ...prev.filter((r) => r.id !== res.soundtrack_request_created!.id),
+        ]);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Auto Create Reel failed."
+      );
+    } finally {
+      setAutoCreating(false);
+    }
+  }
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -107,7 +183,7 @@ export function CopilotPanel({
           </span>
         </div>
         <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-[10px] text-zinc-400">
-          Shared Timeline
+          {creativeMode === "brand_promo" ? "Brand Promo" : "Viral Reel"}
         </span>
       </div>
 
@@ -166,18 +242,70 @@ export function CopilotPanel({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Suggested Commands */}
+      {/* Pending Structured Asset Requests */}
+      {assetRequests.length > 0 && (
+        <div className="shrink-0 space-y-1.5 border-t border-zinc-800/80 bg-amber-950/20 px-3 py-2">
+          {assetRequests.slice(0, 2).map((req) => (
+            <div
+              key={req.id}
+              className="flex items-start justify-between gap-2 rounded-xl border border-amber-800/40 bg-zinc-950/80 px-2.5 py-2 text-[11px]"
+            >
+              <div className="min-w-0">
+                <div className="font-medium text-amber-300">
+                  Needed ({req.requested_media_type}): {req.title}
+                </div>
+                <p className="mt-0.5 line-clamp-2 text-[10px] text-zinc-400">
+                  {req.reason}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSkipRequest(req.id)}
+                title="Skip request"
+                className="shrink-0 rounded-md p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Suggested Commands & Auto Create Reel */}
       <div className="shrink-0 border-t border-zinc-800/80 px-3 py-2.5">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+            Smart Suggestions
+          </span>
+          <button
+            type="button"
+            disabled={sending || autoCreating}
+            onClick={() => void handleAutoCreateReel()}
+            className="inline-flex items-center gap-1 rounded-full border border-purple-500/40 bg-purple-500/10 px-2.5 py-0.5 text-[10px] font-medium text-purple-300 transition-colors hover:bg-purple-500/20 disabled:opacity-50"
+          >
+            {autoCreating ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Wand2 className="h-3 w-3" />
+            )}
+            Auto Create Reel
+          </button>
+        </div>
         <div className="flex flex-wrap gap-1.5">
-          {SUGGESTED_COMMANDS.map((cmd) => (
+          {(suggestions.length > 0
+            ? suggestions.map((s) => ({ label: s.label, prompt: s.prompt }))
+            : (creativeMode === "brand_promo" ? BRAND_COMMANDS : VIRAL_COMMANDS).map(
+                (cmd) => ({ label: cmd, prompt: cmd })
+              )
+          ).map((cmd) => (
             <button
-              key={cmd}
+              key={cmd.label}
               type="button"
-              disabled={sending}
-              onClick={() => void handleSend(cmd)}
+              disabled={sending || autoCreating}
+              onClick={() => void handleSend(cmd.prompt)}
               className="rounded-full border border-zinc-800 bg-[#09090b] px-2.5 py-1 text-[10px] text-zinc-400 transition-colors hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-50"
             >
-              {cmd}
+              {cmd.label}
             </button>
           ))}
         </div>

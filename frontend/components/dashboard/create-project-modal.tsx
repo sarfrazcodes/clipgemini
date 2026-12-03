@@ -1,23 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Clapperboard, Megaphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { CreativeMode } from "@/types/creative-brief";
 import type { ProjectCreateInput } from "@/types/project";
 
 interface CreateProjectModalProps {
   open: boolean;
+  initialMode?: CreativeMode;
   onClose: () => void;
-  onCreate: (input: ProjectCreateInput) => Promise<void>;
+  onCreate: (input: ProjectCreateInput, mode: CreativeMode) => Promise<void>;
 }
 
 export function CreateProjectModal({
   open,
+  initialMode = "viral_reel",
   onClose,
   onCreate,
 }: CreateProjectModalProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [creativeMode, setCreativeMode] = useState<CreativeMode>(initialMode);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,10 +38,13 @@ export function CreateProjectModal({
     setSubmitting(true);
     setError(null);
     try {
-      await onCreate({
-        name: trimmedName,
-        description: description.trim() || null,
-      });
+      await onCreate(
+        {
+          name: trimmedName,
+          description: description.trim() || null,
+        },
+        creativeMode
+      );
       setName("");
       setDescription("");
       onClose();
@@ -82,6 +89,44 @@ export function CreateProjectModal({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-zinc-300">
+              Creative Mode
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setCreativeMode("brand_promo")}
+                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
+                  creativeMode === "brand_promo"
+                    ? "border-purple-500 bg-purple-500/15 text-zinc-100"
+                    : "border-zinc-800 bg-[#09090b] text-zinc-400 hover:border-zinc-700"
+                }`}
+              >
+                <Megaphone className="h-4 w-4 shrink-0 text-purple-400" />
+                <div>
+                  <div className="font-semibold">Brand Promo</div>
+                  <div className="text-[10px] text-zinc-400">Product & demos</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreativeMode("viral_reel")}
+                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
+                  creativeMode === "viral_reel"
+                    ? "border-blue-500 bg-blue-500/15 text-zinc-100"
+                    : "border-zinc-800 bg-[#09090b] text-zinc-400 hover:border-zinc-700"
+                }`}
+              >
+                <Clapperboard className="h-4 w-4 shrink-0 text-blue-400" />
+                <div>
+                  <div className="font-semibold">Viral Reel</div>
+                  <div className="text-[10px] text-zinc-400">Beat-synced edits</div>
+                </div>
+              </button>
+            </div>
+          </div>
+
           <div>
             <label
               htmlFor="project-name"

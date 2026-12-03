@@ -14,7 +14,9 @@ export type TransitionType =
   | "slide_left"
   | "slide_right"
   | "circle_open"
-  | "radial";
+  | "radial"
+  | "flash_white"
+  | "flash_black";
 
 export interface ClipTransitionSpec {
   type: TransitionType;
@@ -73,6 +75,8 @@ export interface TimelineClipSpec {
   muted: boolean;
   enabled: boolean;
   fit_mode: "cover" | "contain";
+  is_screenshot?: boolean;
+  motion?: MotionSpec;
 }
 
 export interface CaptionWordTiming {
@@ -123,6 +127,72 @@ export interface EditingRecommendations {
   ending_strategy: string;
 }
 
+export type MotionEffectType =
+  | "static_hold"
+  | "zoom_in"
+  | "zoom_out"
+  | "pan_left"
+  | "pan_right"
+  | "pan_up"
+  | "pan_down"
+  | "ken_burns"
+  | "zoom_punch"
+  | "logo_reveal"
+  | "screenshot_feature_zoom";
+
+export type PromoTypographyPreset =
+  | "premium_tech"
+  | "minimal_modern"
+  | "cinematic"
+  | "energetic_startup"
+  | "clean_corporate";
+
+export interface MotionSpec {
+  effect: MotionEffectType;
+  intensity: number;
+  focus_x: number;
+  focus_y: number;
+}
+
+export interface LogoOverlaySpec {
+  asset_id: string;
+  position: "top_left" | "top_right" | "bottom_left" | "bottom_right" | "center";
+  scale_ratio: number;
+  opacity: number;
+  start_time: number;
+  end_time?: number | null;
+}
+
+export interface VoiceoverTrackSpec {
+  asset_id: string | null;
+  volume: number;
+  start_offset_seconds: number;
+  duck_music_under_voiceover: boolean;
+}
+
+export interface StoryboardSceneSpec {
+  scene_id: string;
+  purpose: string;
+  duration_seconds: number;
+  asset_ids: string[];
+  asset_roles: string[];
+  visual_composition: string;
+  on_screen_text: string;
+  voiceover_cue: string;
+  motion_effect: MotionEffectType;
+  transition: TransitionType;
+  cta_strategy: string;
+}
+
+export interface AudioEnvelopeSpec {
+  enabled: boolean;
+  dialogue_end_sec: number;
+  music_intro_volume: number;
+  buildup_start_sec: number;
+  drop_sec: number;
+  music_target_volume: number;
+}
+
 export interface SfxEventSpec {
   time_sec: number;
   sfx_type: "whoosh" | "bass_drop" | "riser" | "impact" | "pop";
@@ -152,8 +222,13 @@ export interface EditingPlanDocument {
   sfx_events?: SfxEventSpec[];
   subtitles: SubtitleStyleSpec;
   background_music?: AudioTrackSpec | null;
+  audio_envelope?: AudioEnvelopeSpec | null;
+  voiceover?: VoiceoverTrackSpec | null;
+  logo_overlay?: LogoOverlaySpec | null;
+  storyboard?: StoryboardSceneSpec[];
   beat_sync?: BeatSyncSettings | null;
   transition_intensity?: "minimal" | "balanced" | "dynamic";
+  reduced_flashing?: boolean;
   recommendations: EditingRecommendations;
   revision_number: number;
   created_at: string;
