@@ -1,0 +1,510 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+import {
+  FileAudio,
+  Film,
+  Image as ImageIcon,
+  Loader2,
+  Mic,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { apiClient } from "@/services/api";
+import { useStudioStore } from "@/stores/studio-store";
+import type { VideoAnalysis } from "@/types/analysis";
+import type { MediaAsset } from "@/types/media";
+import type { TranscriptionRead } from "@/types/transcription";
+import { cn } from "@/lib/utils";
+
+type MediaTab = "all" | "video" | "image" | "audio";
+
+interface MediaLibraryPanelProps {
+  projectId: string;
+  assets: MediaAsset[];
+  analysesByAssetId: Record<string, VideoAnalysis>;
+  transcriptsByAssetId: Record<string, TranscriptionRead>;
+  onAssetsChanged: () => void;
+  onAnalyzeAsset: (assetId: string) => Promise<void>;
+  onTranscribeAsset: (assetId: string) => Promise<void>;
+  onPreviewAsset: (asset: MediaAsset) => void;
+}
+
+function getAssetType(asset: MediaAsset): "video" | "image" | "audio" {
+  if (asset.media_type) return asset.media_type;
+  if (asset.content_type.startsWith("image/")) return "image";
+  if (asset.content_type.startsWith("audio/")) return "audio";
+  return "video";
+}
+
+function formatDur(sec: number | null): string {
+  if (sec == null) return "—";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+export function MediaLibraryPanel({
+  projectId,
+  assets,
+  analysesByAssetId,
+  transcriptsByAssetId,
+  onAssetsChanged,
+  onAnalyzeAsset,
+  onTranscribeAsset,
+  onPreviewAsset,
+}: MediaLibraryPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [tab, setTab] = useState<MediaTab>("all");
+  const [query, setQuery] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [inspectedAssetId, setInspectedAssetId] = useState<string | null>(null);
+
+  const {
+    planDoc,
+    selectedItem,
+    addAssetToTimeline,
+    updateClip,
+    deleteClip,
+    duplicateClip,
+  } = useStudioStore();
+
+  const filteredAssets = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return assets.filter((a) => {
+      const kind = getAssetType(a);
+      if (tab !== "all" && kind !== tab) return false;
+      if (q && !a.original_filename.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [assets, tab, query]);
+
+  const selectedClip = useMemo(() => {
+    if (selectedItem?.kind !== "clip") return null;
+    return planDoc.clips.find((c) => c.id === selectedItem.id) ?? null;
+  }, [selectedItem, planDoc.clips]);
+
+  const inspectedAsset = useMemo(() => {
+    const targetId = selectedClip?.asset_id ?? inspectedAssetId;
+    return assets.find((a) => a.id === targetId) ?? null;
+  }, [assets, selectedClip, inspectedAssetId]);
+
+  async function handleFiles(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      for (const file of Array.from(files)) {
+        setUploadProgress(0);
+        const handle = apiClient.uploadProjectAsset(
+          projectId,
+          file,
+          (pct) => setUploadProgress(pct)
+        );
+        await handle.promise;
+      }
+      onAssetsChanged();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+      setUploadProgress(0);
+    }
+  }
+
+  async function handleDeleteUnused(assetId: string) {
+    const inUse = planDoc.clips.some((c) => c.asset_id === assetId);
+    if (inUse) {
+      setUploadError("Remove clip from timeline before deleting its source asset.");
+      return;
+    }
+    try {
+      await apiClient.deleteAsset(assetId);
+      onAssetsChanged();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Delete failed.");
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-[#111114]">
+      <div className="border-b border-zinc-800 p-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Media Library
+          </h2>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="h-7 px-2 text-xs"
+          >
+            {uploading ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <UploadCloud className="h-3 w-3" />
+            )}
+            Import
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".mp4,.mov,.webm,.mkv,.jpg,.jpeg,.png,.webp,.mp3,.wav,.aac,.m4a"
+            className="hidden"
+            onChange={(e) => {
+              void handleFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        {uploading && (
+          <div className="mt-2 space-y-1">
+            <div className="flex justify-between text-[10px] text-zinc-400">
+              <span>Uploading...</span>
+              <span>{uploadProgress}%</span>
+            </div>
+            <div className="h-1 w-full overflow-hidden rounded bg-zinc-800">
+              <div
+                className="h-full bg-blue-500"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {uploadError && (
+          <p className="mt-2 text-[11px] text-red-400">{uploadError}</p>
+        )}
+
+        <div className="relative mt-2.5">
+          <Search className="absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-500" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search media..."
+            className="w-full rounded border border-zinc-800 bg-[#09090b] py-1.5 pr-2.5 pl-8 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+
+        <div className="mt-2 grid grid-cols-4 gap-1 text-[11px]">
+          {(["all", "video", "image", "audio"] as MediaTab[]).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={cn(
+                "rounded py-1 capitalize transition-colors",
+                tab === t
+                  ? "bg-zinc-800 font-medium text-zinc-100"
+                  : "text-zinc-500 hover:text-zinc-300"
+              )}
+            >
+              {t === "all" ? "All" : `${t}s`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div
+        className="flex-1 space-y-2 overflow-y-auto p-2.5"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          if (e.dataTransfer.files?.length) {
+            e.preventDefault();
+            void handleFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        {filteredAssets.length === 0 ? (
+          <div className="rounded border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
+            Drop videos, images, or audio here to import.
+          </div>
+        ) : (
+          filteredAssets.map((asset) => {
+            const kind = getAssetType(asset);
+            const analysis = analysesByAssetId[asset.id];
+            const transcript = transcriptsByAssetId[asset.id];
+
+            return (
+              <div
+                key={asset.id}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("application/x-clipgemini-asset-id", asset.id);
+                }}
+                onClick={() => setInspectedAssetId(asset.id)}
+                className={cn(
+                  "group cursor-pointer rounded-md border p-2 transition-colors",
+                  inspectedAsset?.id === asset.id
+                    ? "border-blue-500/60 bg-zinc-900"
+                    : "border-zinc-800/80 bg-[#09090b] hover:border-zinc-700"
+                )}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="relative h-11 w-16 shrink-0 overflow-hidden rounded bg-zinc-900">
+                    {asset.has_thumbnail ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={apiClient.getAssetThumbnailUrl(asset.id)}
+                        alt={asset.original_filename}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                        {kind === "audio" ? (
+                          <FileAudio className="h-4 w-4" />
+                        ) : kind === "image" ? (
+                          <ImageIcon className="h-4 w-4" />
+                        ) : (
+                          <Film className="h-4 w-4" />
+                        )}
+                      </div>
+                    )}
+                    <span className="absolute right-0.5 bottom-0.5 rounded bg-black/80 px-1 text-[9px] text-zinc-200">
+                      {formatDur(asset.duration_seconds)}
+                    </span>
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-zinc-200">
+                      {asset.original_filename}
+                    </p>
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-500">
+                      <span className="uppercase">{kind}</span>
+                      {analysis?.status === "completed" && (
+                        <span className="text-emerald-400">· AI</span>
+                      )}
+                      {transcript?.status === "completed" && (
+                        <span className="text-blue-400">· CC</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-col gap-1">
+                    <button
+                      type="button"
+                      title="Add to timeline"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        addAssetToTimeline(asset);
+                      }}
+                      className="rounded bg-zinc-800 p-1 text-zinc-300 hover:bg-blue-600 hover:text-white"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Remove unused asset"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteUnused(asset.id);
+                      }}
+                      className="rounded p-1 text-zinc-600 hover:bg-zinc-800 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Contextual Property / Media Inspector */}
+      {(selectedClip || inspectedAsset) && (
+        <div className="max-h-64 shrink-0 space-y-2.5 overflow-y-auto border-t border-zinc-800 bg-[#0d0d10] p-3 text-xs">
+          {selectedClip ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-zinc-200">
+                  Clip Inspector
+                </span>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => duplicateClip(selectedClip.id)}
+                    className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-700"
+                  >
+                    Duplicate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteClip(selectedClip.id)}
+                    className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-red-400 hover:bg-red-950"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+              <p className="truncate text-[11px] text-zinc-400">
+                {selectedClip.original_filename}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-zinc-500">Start (s)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0}
+                    value={selectedClip.source_start_sec}
+                    onChange={(e) =>
+                      updateClip(selectedClip.id, {
+                        source_start_sec: Math.max(0, Number(e.target.value)),
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-xs text-zinc-100"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-zinc-500">End (s)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={selectedClip.source_start_sec + 0.1}
+                    value={selectedClip.source_end_sec}
+                    onChange={(e) =>
+                      updateClip(selectedClip.id, {
+                        source_end_sec: Math.max(
+                          selectedClip.source_start_sec + 0.1,
+                          Number(e.target.value)
+                        ),
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-[#09090b] px-2 py-1 text-xs text-zinc-100"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-zinc-500">
+                    Speed ({selectedClip.playback_speed}x)
+                  </span>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2}
+                    step={0.1}
+                    value={selectedClip.playback_speed}
+                    onChange={(e) =>
+                      updateClip(selectedClip.id, {
+                        playback_speed: Number(e.target.value),
+                      })
+                    }
+                    className="w-full"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-zinc-500">
+                    Volume ({Math.round(selectedClip.volume * 100)}%)
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    value={selectedClip.volume}
+                    onChange={(e) =>
+                      updateClip(selectedClip.id, {
+                        volume: Number(e.target.value),
+                      })
+                    }
+                    className="w-full"
+                  />
+                </label>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={selectedClip.muted}
+                    onChange={(e) =>
+                      updateClip(selectedClip.id, { muted: e.target.checked })
+                    }
+                  />
+                  Mute audio
+                </label>
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={selectedClip.enabled}
+                    onChange={(e) =>
+                      updateClip(selectedClip.id, { enabled: e.target.checked })
+                    }
+                  />
+                  Enabled
+                </label>
+              </div>
+            </>
+          ) : (
+            inspectedAsset && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="truncate font-semibold text-zinc-200">
+                    {inspectedAsset.original_filename}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onPreviewAsset(inspectedAsset)}
+                    className="text-[11px] text-blue-400 hover:underline"
+                  >
+                    Preview
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void onAnalyzeAsset(inspectedAsset.id)}
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {analysesByAssetId[inspectedAsset.id]?.status === "completed"
+                      ? "Analyzed"
+                      : "Analyze"}
+                  </Button>
+                  {inspectedAsset.audio_codec && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void onTranscribeAsset(inspectedAsset.id)}
+                      className="h-6 px-2 text-[11px]"
+                    >
+                      <Mic className="h-3 w-3" />
+                      {transcriptsByAssetId[inspectedAsset.id]?.status ===
+                      "completed"
+                        ? "Transcribed"
+                        : "Transcribe"}
+                    </Button>
+                  )}
+                </div>
+                {analysesByAssetId[inspectedAsset.id]?.summary && (
+                  <p className="line-clamp-3 text-[11px] text-zinc-400">
+                    {analysesByAssetId[inspectedAsset.id].summary}
+                  </p>
+                )}
+                {transcriptsByAssetId[inspectedAsset.id]?.status && (
+                  <Badge variant="muted">
+                    Transcript: {transcriptsByAssetId[inspectedAsset.id].status}
+                  </Badge>
+                )}
+              </>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

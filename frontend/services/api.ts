@@ -1,0 +1,328 @@
+import type {
+  HealthStatus,
+  Project,
+  ProjectCreateInput,
+  ProjectUpdateInput,
+} from "@/types/project";
+import type { MediaAsset } from "@/types/media";
+import type {
+  ProjectAnalysisResponse,
+  VideoAnalysis,
+} from "@/types/analysis";
+import type {
+  EditingPlanDocument,
+  EditingPlanGenerateInput,
+  EditingPlanRead,
+} from "@/types/editing-plan";
+import type {
+  CopilotChatResponse,
+  CopilotMessageRead,
+} from "@/types/copilot";
+import type {
+  AutoEditRequest,
+  AutoEditResponse,
+  MusicAnalysisRead,
+} from "@/types/auto-edit";
+import type { RenderJobCreateInput, RenderJobRead } from "@/types/render";
+import type {
+  ProjectTranscriptionsResponse,
+  TranscriptionRead,
+} from "@/types/transcription";
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function extractErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = await response.json();
+    if (body?.error?.message) {
+      return String(body.error.message);
+    }
+    if (typeof body?.detail === "string") {
+      return body.detail;
+    }
+    if (Array.isArray(body?.detail) && body.detail[0]?.msg) {
+      return String(body.detail[0].msg);
+    }
+  } catch {
+    // Ignore JSON parse failure and fall back to status text
+  }
+  return `Request failed with status ${response.status}`;
+}
+
+function parseXhrError(xhr: XMLHttpRequest): string {
+  try {
+    const body = JSON.parse(xhr.responseText);
+    if (body?.error?.message) return String(body.error.message);
+    if (typeof body?.detail === "string") return body.detail;
+  } catch {
+    // Ignore parse error
+  }
+  return `Upload failed with status ${xhr.status}`;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...init?.headers,
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      "Unable to reach the ClipGemini backend API. Ensure the server is running.",
+      0
+    );
+  }
+
+  if (!response.ok) {
+    const message = await extractErrorMessage(response);
+    throw new ApiError(message, response.status);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export interface UploadRequestHandle {
+  promise: Promise<MediaAsset>;
+  abort: () => void;
+}
+
+export const apiClient = {
+  getHealth: () => request<HealthStatus>("/api/health"),
+  listProjects: () => request<Project[]>("/api/v1/projects"),
+  getProject: (projectId: string) =>
+    request<Project>(`/api/v1/projects/${projectId}`),
+  createProject: (payload: ProjectCreateInput) =>
+    request<Project>("/api/v1/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateProject: (projectId: string, payload: ProjectUpdateInput) =>
+    request<Project>(`/api/v1/projects/${projectId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteProject: (projectId: string) =>
+    request<void>(`/api/v1/projects/${projectId}`, {
+      method: "DELETE",
+    }),
+
+  listProjectAssets: (projectId: string) =>
+    request<MediaAsset[]>(`/api/v1/projects/${projectId}/assets`),
+  deleteAsset: (assetId: string) =>
+    request<void>(`/api/v1/assets/${assetId}`, {
+      method: "DELETE",
+    }),
+  getAssetPreviewUrl: (assetId: string) =>
+    `${API_BASE_URL}/api/v1/assets/${assetId}/preview`,
+  getAssetThumbnailUrl: (assetId: string) =>
+    `${API_BASE_URL}/api/v1/assets/${assetId}/thumbnail`,
+
+  uploadProjectAsset: (
+    projectId: string,
+    file: File,
+    onProgress: (percent: number) => void
+  ): UploadRequestHandle => {
+    const xhr = new XMLHttpRequest();
+
+    const promise = new Promise<MediaAsset>((resolve, reject) => {
+      xhr.open("POST", `${API_BASE_URL}/api/v1/projects/${projectId}/assets`);
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          const percent = Math.min(
+            100,
+            Math.round((event.loaded / event.total) * 100)
+          );
+          onProgress(percent);
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          onProgress(100);
+          try {
+            resolve(JSON.parse(xhr.responseText) as MediaAsset);
+          } catch {
+            reject(new ApiError("Invalid JSON response from upload endpoint.", xhr.status));
+          }
+        } else {
+          reject(new ApiError(parseXhrError(xhr), xhr.status));
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(
+          new ApiError(
+            "Network error during upload. Check that the backend API is running.",
+            0
+          )
+        );
+      };
+
+      xhr.onabort = () => {
+        reject(new ApiError("Upload cancelled.", 0));
+      };
+
+      const formData = new FormData();
+      formData.append("file", file);
+      xhr.send(formData);
+    });
+
+    return {
+      promise,
+      abort: () => xhr.abort(),
+    };
+  },
+
+  analyzeAsset: (assetId: string) =>
+    request<VideoAnalysis>(`/api/v1/assets/${assetId}/analyze`, {
+      method: "POST",
+    }),
+  refreshAssetAnalysis: (assetId: string) =>
+    request<VideoAnalysis>(`/api/v1/assets/${assetId}/analyze/refresh`, {
+      method: "POST",
+    }),
+  getAssetAnalysis: (assetId: string) =>
+    request<VideoAnalysis>(`/api/v1/assets/${assetId}/analysis`),
+  analyzeProject: (projectId: string) =>
+    request<ProjectAnalysisResponse>(`/api/v1/projects/${projectId}/analyze`, {
+      method: "POST",
+    }),
+  getProjectAnalysis: (projectId: string) =>
+    request<ProjectAnalysisResponse>(`/api/v1/projects/${projectId}/analysis`),
+
+  generateEditingPlan: (
+    projectId: string,
+    payload: EditingPlanGenerateInput
+  ) =>
+    request<EditingPlanRead>(
+      `/api/v1/projects/${projectId}/editing-plans/generate`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  listEditingPlans: (projectId: string) =>
+    request<EditingPlanRead[]>(`/api/v1/projects/${projectId}/editing-plans`),
+  getLatestEditingPlan: (projectId: string) =>
+    request<EditingPlanRead>(
+      `/api/v1/projects/${projectId}/editing-plans/latest`
+    ),
+
+  startRenderJob: (planId: string, options?: RenderJobCreateInput) =>
+    request<RenderJobRead>(`/api/v1/editing-plans/${planId}/render`, {
+      method: "POST",
+      body: options ? JSON.stringify(options) : undefined,
+    }),
+  getRenderJob: (renderJobId: string) =>
+    request<RenderJobRead>(`/api/v1/render-jobs/${renderJobId}`),
+  listProjectRenderJobs: (projectId: string) =>
+    request<RenderJobRead[]>(`/api/v1/projects/${projectId}/render-jobs`),
+  cancelRenderJob: (renderJobId: string) =>
+    request<RenderJobRead>(`/api/v1/render-jobs/${renderJobId}/cancel`, {
+      method: "POST",
+    }),
+  getRenderPreviewUrl: (renderJobId: string) =>
+    `${API_BASE_URL}/api/v1/render-jobs/${renderJobId}/preview`,
+  getRenderDownloadUrl: (renderJobId: string) =>
+    `${API_BASE_URL}/api/v1/render-jobs/${renderJobId}/download`,
+
+  transcribeAsset: (assetId: string, diarize = false) =>
+    request<TranscriptionRead>(`/api/v1/assets/${assetId}/transcribe`, {
+      method: "POST",
+      body: JSON.stringify({ diarize, tag_audio_events: true }),
+    }),
+  refreshAssetTranscription: (assetId: string, diarize = false) =>
+    request<TranscriptionRead>(`/api/v1/assets/${assetId}/transcribe/refresh`, {
+      method: "POST",
+      body: JSON.stringify({ diarize, tag_audio_events: true }),
+    }),
+  transcribeProject: (projectId: string, diarize = false) =>
+    request<ProjectTranscriptionsResponse>(
+      `/api/v1/projects/${projectId}/transcribe`,
+      {
+        method: "POST",
+        body: JSON.stringify({ diarize, tag_audio_events: true }),
+      }
+    ),
+  getProjectTranscripts: (projectId: string) =>
+    request<ProjectTranscriptionsResponse>(
+      `/api/v1/projects/${projectId}/transcripts`
+    ),
+  romanizeTranscript: (assetId: string, force = false) =>
+    request<TranscriptionRead>(
+      `/api/v1/assets/${assetId}/transcript/romanize?force=${force}`,
+      { method: "POST" }
+    ),
+
+  saveEditingPlan: (
+    projectId: string,
+    plan: EditingPlanDocument,
+    baseVersion: number | null,
+    changeSummary?: string
+  ) =>
+    request<EditingPlanRead>(
+      `/api/v1/projects/${projectId}/editing-plans/current`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          plan,
+          base_version: baseVersion,
+          change_summary: changeSummary ?? null,
+        }),
+      }
+    ),
+  activateEditingPlan: (planId: string) =>
+    request<EditingPlanRead>(`/api/v1/editing-plans/${planId}/activate`, {
+      method: "POST",
+    }),
+  getCopilotHistory: (projectId: string) =>
+    request<CopilotMessageRead[]>(
+      `/api/v1/projects/${projectId}/copilot/history`
+    ),
+  sendCopilotMessage: (
+    projectId: string,
+    message: string,
+    clientRequestId?: string
+  ) =>
+    request<CopilotChatResponse>(`/api/v1/projects/${projectId}/copilot`, {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        client_request_id: clientRequestId ?? null,
+      }),
+    }),
+  analyzeMusic: (assetId: string, force = false) =>
+    request<MusicAnalysisRead>(
+      `/api/v1/assets/${assetId}/music-analysis?force=${force ? "true" : "false"}`,
+      { method: "POST" }
+    ),
+  getMusicAnalysis: (assetId: string) =>
+    request<MusicAnalysisRead>(`/api/v1/assets/${assetId}/music-analysis`),
+  runAutoEdit: (projectId: string, payload: AutoEditRequest) =>
+    request<AutoEditResponse>(`/api/v1/projects/${projectId}/auto-edit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};
