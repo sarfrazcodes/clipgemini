@@ -13,18 +13,31 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
+export type DashboardTab = "projects" | "media" | "settings";
+
 interface SidebarProps {
+  activeTab: DashboardTab;
+  onSelectTab: (tab: DashboardTab) => void;
   onCreateProject: () => void;
   apiHealthy: boolean | null;
 }
 
-const navItems = [
-  { label: "Projects", href: "/dashboard", icon: FolderKanban, active: true },
-  { label: "Media Assets", href: "/dashboard", icon: HardDrive, active: false },
-  { label: "Settings", href: "/dashboard", icon: Settings, active: false },
+const navItems: {
+  id: DashboardTab;
+  label: string;
+  icon: typeof FolderKanban;
+}[] = [
+  { id: "projects", label: "Projects", icon: FolderKanban },
+  { id: "media", label: "Media Assets", icon: HardDrive },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
-export function Sidebar({ onCreateProject, apiHealthy }: SidebarProps) {
+export function Sidebar({
+  activeTab,
+  onSelectTab,
+  onCreateProject,
+  apiHealthy,
+}: SidebarProps) {
   return (
     <aside className="flex h-screen w-64 shrink-0 flex-col border-r border-zinc-800 bg-[#111114]">
       <div className="flex h-14 items-center justify-between border-b border-zinc-800 px-4">
@@ -55,20 +68,22 @@ export function Sidebar({ onCreateProject, apiHealthy }: SidebarProps) {
       <nav className="flex-1 space-y-1 px-3">
         {navItems.map((item) => {
           const Icon = item.icon;
+          const active = activeTab === item.id;
           return (
-            <Link
-              key={item.label}
-              href={item.href}
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectTab(item.id)}
               className={cn(
-                "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
-                item.active
+                "flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm transition-colors",
+                active
                   ? "bg-zinc-800/90 font-medium text-zinc-100"
                   : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
               )}
             >
               <Icon className="h-4 w-4" />
               {item.label}
-            </Link>
+            </button>
           );
         })}
       </nav>

@@ -6,30 +6,95 @@ import {
   AlertCircle,
   ArrowRight,
   Clapperboard,
+  Database,
+  FileAudio,
+  Film,
+  HardDrive,
+  Image as ImageIcon,
   Megaphone,
   Plus,
   RefreshCw,
+  Sparkles,
+  UploadCloud,
+  X,
 } from "lucide-react";
-import { Sidebar } from "@/components/dashboard/sidebar";
+import { Sidebar, type DashboardTab } from "@/components/dashboard/sidebar";
 import { EmptyProjects } from "@/components/dashboard/empty-projects";
 import { RecentProjects } from "@/components/dashboard/recent-projects";
 import { CreateProjectModal } from "@/components/dashboard/create-project-modal";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/services/api";
 import type { CreativeMode } from "@/types/creative-brief";
+import type { MediaAsset } from "@/types/media";
 import type { Project, ProjectCreateInput } from "@/types/project";
 import type { StorageHealthRead } from "@/types/cloud-ai";
 
+interface GlobalMediaItem {
+  project: Project;
+  asset: MediaAsset;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<DashboardTab>("projects");
   const [projects, setProjects] = useState<Project[]>([]);
+  const [globalMedia, setGlobalMedia] = useState<GlobalMediaItem[]>([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
   const [storageHealth, setStorageHealth] = useState<StorageHealthRead | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [welcomeOpen, setWelcomeOpen] = useState(() => {
+    try {
+      return (
+        typeof window !== "undefined" &&
+        window.localStorage.getItem("clipgemini_welcome_seen") !== "1"
+      );
+    } catch {
+      return false;
+    }
+  });
   const [selectedMode, setSelectedMode] = useState<CreativeMode>("viral_reel");
   const [logoMissing, setLogoMissing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  function dismissWelcome(openCreate = false) {
+    setWelcomeOpen(false);
+    try {
+      window.localStorage.setItem("clipgemini_welcome_seen", "1");
+    } catch {
+      // ignore
+    }
+    if (openCreate) {
+      setModalOpen(true);
+    }
+  }
+
+  const loadAllMedia = useCallback(async (projectList: Project[]) => {
+    if (projectList.length === 0) {
+      setGlobalMedia([]);
+      return;
+    }
+    setMediaLoading(true);
+    try {
+      const results = await Promise.all(
+        projectList.map(async (p) => {
+          const assets = await apiClient.listProjectAssets(p.id).catch(() => []);
+          return assets.map((asset) => ({ project: p, asset }));
+        })
+      );
+      setGlobalMedia(results.flat());
+    } finally {
+      setMediaLoading(false);
+    }
+  }, []);
+
+  function handleSelectTab(tab: DashboardTab) {
+    setActiveTab(tab);
+    if (tab === "media") {
+      void loadAllMedia(projects);
+    }
+  }
 
   const fetchDashboardData = useCallback(async () => {
     try {
@@ -103,14 +168,29 @@ export default function DashboardPage() {
   return (
     <div className="flex min-h-screen overflow-x-hidden bg-[#09090b] text-zinc-100">
       <Sidebar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
         onCreateProject={() => setModalOpen(true)}
         apiHealthy={apiHealthy}
       />
 
       <main className="min-w-0 flex-1 overflow-y-auto">
         <header className="flex h-14 items-center justify-between gap-4 border-b border-zinc-800 px-6 lg:px-8">
-          <h1 className="text-sm font-medium text-zinc-200">Dashboard</h1>
+          <h1 className="text-sm font-medium text-zinc-200">
+            {activeTab === "projects" && "Dashboard"}
+            {activeTab === "media" && "Media Assets"}
+            {activeTab === "settings" && "Settings"}
+          </h1>
           <div className="flex items-center gap-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setWelcomeOpen(true)}
+              className="text-xs text-zinc-400 hover:text-zinc-100"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+              Guide
+            </Button>
             {storageHealth && (
               <span
                 className={`rounded-full border px-2.5 py-1 text-[11px] ${
@@ -258,30 +338,188 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <section>
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-zinc-100">
-                Recent Projects
-              </h2>
-              <span className="text-xs text-zinc-500">
-                {projects.length} {projects.length === 1 ? "project" : "projects"}
-              </span>
-            </div>
-
-            {loading ? (
-              <div className="rounded-lg border border-zinc-800 bg-[#111114] p-8 text-sm text-zinc-400">
-                Loading projects...
+          {activeTab === "media" ? (
+            <section className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    All Project Media Assets
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Videos, images, and audio uploaded across your projects.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadAllMedia(projects)}
+                  disabled={mediaLoading}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${mediaLoading ? "animate-spin" : ""}`} />
+                  Refresh
+                </Button>
               </div>
-            ) : projects.length === 0 && !errorMessage ? (
-              <EmptyProjects onCreateProject={() => setModalOpen(true)} />
-            ) : (
-              <RecentProjects
-                projects={projects}
-                onRename={handleRenameProject}
-                onDelete={handleDeleteProject}
-              />
-            )}
-          </section>
+              {mediaLoading ? (
+                <div className="rounded-xl border border-zinc-800 bg-[#111114] p-8 text-sm text-zinc-400">
+                  Loading media assets...
+                </div>
+              ) : globalMedia.length === 0 ? (
+                <div className="rounded-xl border border-zinc-800 bg-[#111114] p-10 text-center">
+                  <HardDrive className="mx-auto h-8 w-8 text-zinc-500" />
+                  <p className="mt-3 text-sm font-medium text-zinc-200">
+                    No media assets uploaded yet
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Create or open a project to upload videos, images, or audio.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {globalMedia.map(({ project, asset }) => {
+                    const isAudio = asset.content_type.startsWith("audio/");
+                    const isImage = asset.content_type.startsWith("image/");
+                    return (
+                      <div
+                        key={asset.id}
+                        className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#111114] p-3.5"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+                            {isAudio ? (
+                              <FileAudio className="h-5 w-5 text-emerald-400" />
+                            ) : isImage ? (
+                              <ImageIcon className="h-5 w-5 text-purple-400" />
+                            ) : (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={apiClient.getAssetThumbnailUrl(asset.id)}
+                                alt={asset.original_filename}
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-medium text-zinc-100">
+                              {asset.original_filename}
+                            </p>
+                            <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+                              Project: {project.name}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] text-zinc-400">
+                              <span className="rounded bg-zinc-800 px-1.5 py-0.5">
+                                {asset.asset_role || "other"}
+                              </span>
+                              <span>
+                                {(asset.file_size_bytes / (1024 * 1024)).toFixed(2)} MB
+                              </span>
+                              {asset.duration_seconds != null && (
+                                <span>{asset.duration_seconds.toFixed(1)}s</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex justify-end border-t border-zinc-800/70 pt-2.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => router.push(`/projects/${project.id}/studio`)}
+                            className="h-7 text-xs"
+                          >
+                            Open in Studio
+                            <ArrowRight className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ) : activeTab === "settings" ? (
+            <section className="space-y-4">
+              <div className="rounded-xl border border-zinc-800 bg-[#111114] p-6">
+                <div className="flex items-center gap-2.5">
+                  <Database className="h-5 w-5 text-blue-400" />
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    Cloud Storage & Backend Settings
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Live connection and Free-tier quota status reported by the ClipGemini backend.
+                </p>
+
+                <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-zinc-800 bg-[#09090b] p-3.5">
+                    <div className="text-[11px] text-zinc-500">Backend Status</div>
+                    <div className="mt-1 text-sm font-medium text-zinc-100">
+                      {apiHealthy ? "Connected & Healthy" : "Offline / Unreachable"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-zinc-800 bg-[#09090b] p-3.5">
+                    <div className="text-[11px] text-zinc-500">Database & Storage</div>
+                    <div className="mt-1 text-sm font-medium text-zinc-100">
+                      {storageHealth
+                        ? `${storageHealth.database_dialect.toUpperCase()} + ${storageHealth.storage_backend.toUpperCase()}`
+                        : "Checking..."}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-zinc-800 bg-[#09090b] p-3.5">
+                    <div className="text-[11px] text-zinc-500">Storage Used</div>
+                    <div className="mt-1 text-sm font-medium text-zinc-100">
+                      {storageHealth
+                        ? `${storageHealth.used_storage_mb} MB / ${storageHealth.max_total_storage_mb} MB (${storageHealth.usage_percent}%)`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-zinc-800 bg-[#09090b] p-3.5">
+                    <div className="text-[11px] text-zinc-500">Max Single File Upload</div>
+                    <div className="mt-1 text-sm font-medium text-zinc-100">
+                      {storageHealth ? `${storageHealth.max_single_file_mb} MB` : "50 MB"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-4">
+                  <p className="text-xs text-zinc-400">
+                    Need a quick refresher on creating projects and prompting Gemini Copilot?
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setWelcomeOpen(true)}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+                    Show Quick-Start Guide
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <section>
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="text-base font-semibold text-zinc-100">
+                  Recent Projects
+                </h2>
+                <span className="text-xs text-zinc-500">
+                  {projects.length} {projects.length === 1 ? "project" : "projects"}
+                </span>
+              </div>
+
+              {loading ? (
+                <div className="rounded-lg border border-zinc-800 bg-[#111114] p-8 text-sm text-zinc-400">
+                  Loading projects...
+                </div>
+              ) : projects.length === 0 && !errorMessage ? (
+                <EmptyProjects onCreateProject={() => setModalOpen(true)} />
+              ) : (
+                <RecentProjects
+                  projects={projects}
+                  onRename={handleRenameProject}
+                  onDelete={handleDeleteProject}
+                />
+              )}
+            </section>
+          )}
         </div>
       </main>
 
@@ -292,6 +530,89 @@ export default function DashboardPage() {
         onClose={() => setModalOpen(false)}
         onCreate={handleCreateProject}
       />
+
+      {welcomeOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="relative w-full max-w-lg rounded-2xl border border-zinc-800 bg-[#111114] p-6 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => dismissWelcome(false)}
+              className="absolute right-4 top-4 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              aria-label="Close welcome guide"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1 text-[11px] font-medium text-blue-300">
+              <Sparkles className="h-3.5 w-3.5" />
+              Welcome to ClipGemini Studio
+            </div>
+
+            <h2 className="mt-3 text-xl font-semibold text-zinc-50">
+              Create your first AI-directed video in 3 steps
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              ClipGemini combines conversational AI direction with full traditional timeline editing.
+            </p>
+
+            <div className="mt-5 space-y-3">
+              <div className="flex items-start gap-3 rounded-xl border border-zinc-800/80 bg-[#09090b] p-3.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                  1
+                </span>
+                <div>
+                  <div className="text-xs font-semibold text-zinc-100">
+                    Create a New Project
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    Pick <strong>Viral Reel</strong> (dialogue + beat-synced edits) or{" "}
+                    <strong>Brand Promo</strong> (product shots + voiceover).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-xl border border-zinc-800/80 bg-[#09090b] p-3.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-purple-600 text-xs font-bold text-white">
+                  2
+                </span>
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                    <UploadCloud className="h-3.5 w-3.5 text-purple-400" />
+                    Upload Videos, Images & Audio (Left Panel)
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    Add raw clips, product screenshots, logos, or background music in the Media Library.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-xl border border-zinc-800/80 bg-[#09090b] p-3.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-xs font-bold text-white">
+                  3
+                </span>
+                <div>
+                  <div className="text-xs font-semibold text-zinc-100">
+                    Prompt ClipGemini Copilot (Right Panel) & Fine-Tune
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    Describe the edit in the right-side Copilot chat, adjust trims/speed/transitions on the bottom timeline, and export MP4.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <Button variant="ghost" size="sm" onClick={() => dismissWelcome(false)}>
+                Explore Dashboard
+              </Button>
+              <Button size="sm" onClick={() => dismissWelcome(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                Create Your New Project
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

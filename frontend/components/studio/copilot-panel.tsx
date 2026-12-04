@@ -30,6 +30,7 @@ const BRAND_COMMANDS = [
 interface CopilotPanelProps {
   projectId: string;
   creativeMode?: CreativeMode;
+  defaultVideoAssetId?: string | null;
   messages: CopilotMessageRead[];
   onMessagesChange: React.Dispatch<React.SetStateAction<CopilotMessageRead[]>>;
 }
@@ -37,6 +38,7 @@ interface CopilotPanelProps {
 export function CopilotPanel({
   projectId,
   creativeMode = "viral_reel",
+  defaultVideoAssetId = null,
   messages,
   onMessagesChange,
 }: CopilotPanelProps) {
@@ -50,7 +52,7 @@ export function CopilotPanel({
   const reqSeqRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  const { dirty, commitSave, applyRemotePlan } = useStudioStore();
+  const { dirty, commitSave, applyRemotePlan, planDoc } = useStudioStore();
 
   useEffect(() => {
     let active = true;
@@ -86,22 +88,31 @@ export function CopilotPanel({
 
   async function handleAutoCreateReel() {
     if (sendingRef.current || autoCreating) return;
+    const targetAssetId =
+      defaultVideoAssetId || planDoc.clips[0]?.asset_id || "";
+    if (!targetAssetId) {
+      setError("Upload a video clip on the left panel first to run Auto Create Reel.");
+      return;
+    }
     setAutoCreating(true);
     setError(null);
     try {
-      const res = await apiClient.autoCreateReel(projectId, {
-        include_captions: true,
+      await apiClient.autoCreateReel(projectId, {
+        asset_id: targetAssetId,
+        aspect_ratio:
+          planDoc.aspect_ratio === "16:9" || planDoc.aspect_ratio === "1:1"
+            ? planDoc.aspect_ratio
+            : "9:16",
+        caption_style: "bold",
       });
-      const plan = await apiClient.getLatestEditingPlan(projectId);
+      const [plan, reqs] = await Promise.all([
+        apiClient.getLatestEditingPlan(projectId),
+        apiClient.listAssetRequests(projectId, "pending").catch(() => []),
+      ]);
       if (plan) {
         applyRemotePlan(plan);
       }
-      if (res.soundtrack_request_created) {
-        setAssetRequests((prev) => [
-          res.soundtrack_request_created!,
-          ...prev.filter((r) => r.id !== res.soundtrack_request_created!.id),
-        ]);
-      }
+      setAssetRequests(reqs);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Auto Create Reel failed."
@@ -204,11 +215,10 @@ export function CopilotPanel({
           messages.map((msg) => (
             <div
               key={msg.id}
-              className={`rounded-2xl border px-3.5 py-2.5 text-xs shadow-sm ${
-                msg.role === "user"
-                  ? "ml-6 rounded-br-sm border-blue-800/50 bg-blue-600/20 text-zinc-100"
-                  : "mr-3 rounded-bl-sm border-zinc-800/90 bg-[#09090b] text-zinc-200"
-              }`}
+              className={`rounded-2xl border px-3.5 py-2.5 text-xs shadow-sm ${msg.role === "user"
+                ? "ml-6 rounded-br-sm border-blue-800/50 bg-blue-600/20 text-zinc-100"
+                : "mr-3 rounded-bl-sm border-zinc-800/90 bg-[#09090b] text-zinc-200"
+                }`}
             >
               <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.content}</p>
               {msg.operations?.length > 0 && (
@@ -295,8 +305,8 @@ export function CopilotPanel({
           {(suggestions.length > 0
             ? suggestions.map((s) => ({ label: s.label, prompt: s.prompt }))
             : (creativeMode === "brand_promo" ? BRAND_COMMANDS : VIRAL_COMMANDS).map(
-                (cmd) => ({ label: cmd, prompt: cmd })
-              )
+              (cmd) => ({ label: cmd, prompt: cmd })
+            )
           ).map((cmd) => (
             <button
               key={cmd.label}

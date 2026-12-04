@@ -5,8 +5,12 @@ import {
   Captions,
   Copy,
   Film,
+  Redo2,
   Scissors,
   Trash2,
+  Undo2,
+  Volume2,
+  VolumeX,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -36,15 +40,21 @@ export function TimelinePanel({
     selectedItem,
     playheadSec,
     zoomPxPerSec,
+    undoStack,
+    redoStack,
     setSelectedItem,
     setPlayheadSec,
     setZoomPxPerSec,
     addAssetToTimeline,
     removeBackgroundMusic,
     reorderClip,
+    trimClip,
     splitClipAtPlayhead,
     duplicateClip,
     deleteClip,
+    updateClip,
+    undo,
+    redo,
     generateCaptionsFromTranscripts,
   } = useStudioStore();
 
@@ -69,6 +79,29 @@ export function TimelinePanel({
       {/* Timeline Action Bar */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-800 bg-[#111114] px-3">
         <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={undoStack.length === 0}
+            onClick={undo}
+            title="Undo (Ctrl+Z)"
+            className="h-7 px-2 text-xs"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={redoStack.length === 0}
+            onClick={redo}
+            title="Redo (Ctrl+Shift+Z)"
+            className="h-7 px-2 text-xs"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </Button>
+          <span className="mx-1 text-zinc-800">|</span>
           <Button
             type="button"
             variant="ghost"
@@ -151,6 +184,151 @@ export function TimelinePanel({
           </div>
         </div>
       </div>
+
+      {/* Traditional Clip Inspector Bar (shown when a clip is selected) */}
+      {selectedClip && (
+        <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-zinc-800/80 bg-[#0d0d11] px-3 py-1.5 text-[11px] text-zinc-300">
+          <span className="font-medium text-blue-400">
+            Clip #{planDoc.clips.findIndex((c) => c.id === selectedClip.id) + 1}
+          </span>
+
+          <label className="flex items-center gap-1">
+            <span className="text-zinc-500">In</span>
+            <input
+              type="number"
+              step="0.1"
+              min={0}
+              max={Math.max(0, selectedClip.source_end_sec - 0.2)}
+              value={Number(selectedClip.source_start_sec.toFixed(2))}
+              onChange={(e) =>
+                trimClip(
+                  selectedClip.id,
+                  Math.max(0, Number(e.target.value) || 0),
+                  selectedClip.source_end_sec
+                )
+              }
+              className="w-14 rounded border border-zinc-800 bg-[#09090b] px-1.5 py-0.5 text-zinc-100"
+            />
+          </label>
+
+          <label className="flex items-center gap-1">
+            <span className="text-zinc-500">Out</span>
+            <input
+              type="number"
+              step="0.1"
+              min={selectedClip.source_start_sec + 0.2}
+              value={Number(selectedClip.source_end_sec.toFixed(2))}
+              onChange={(e) =>
+                trimClip(
+                  selectedClip.id,
+                  selectedClip.source_start_sec,
+                  Math.max(
+                    selectedClip.source_start_sec + 0.2,
+                    Number(e.target.value) || selectedClip.source_end_sec
+                  )
+                )
+              }
+              className="w-14 rounded border border-zinc-800 bg-[#09090b] px-1.5 py-0.5 text-zinc-100"
+            />
+          </label>
+
+          <label className="flex items-center gap-1">
+            <span className="text-zinc-500">Speed</span>
+            <select
+              value={selectedClip.playback_speed}
+              onChange={(e) =>
+                updateClip(selectedClip.id, {
+                  playback_speed: Number(e.target.value),
+                })
+              }
+              className="rounded border border-zinc-800 bg-[#09090b] px-1.5 py-0.5 text-zinc-100"
+            >
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((spd) => (
+                <option key={spd} value={spd}>
+                  {spd}x
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                updateClip(selectedClip.id, { muted: !selectedClip.muted })
+              }
+              title={selectedClip.muted ? "Unmute clip" : "Mute clip"}
+              className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              {selectedClip.muted ? (
+                <VolumeX className="h-3.5 w-3.5 text-red-400" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={selectedClip.muted ? 0 : selectedClip.volume}
+              onChange={(e) =>
+                updateClip(selectedClip.id, {
+                  volume: Number(e.target.value),
+                  muted: Number(e.target.value) === 0,
+                })
+              }
+              className="w-16 accent-blue-500"
+            />
+          </div>
+
+          <label className="flex items-center gap-1">
+            <span className="text-zinc-500">Transition</span>
+            <select
+              value={selectedClip.transition?.type || "cut"}
+              onChange={(e) => {
+                const tType = e.target.value as
+                  | "cut"
+                  | "cross_dissolve"
+                  | "fade_through_black"
+                  | "wipe_left"
+                  | "slide_left";
+                updateClip(selectedClip.id, {
+                  transition: {
+                    type: tType,
+                    duration_seconds: tType === "cut" ? 0 : 0.4,
+                    transition_alignment: "center",
+                    enabled: tType !== "cut",
+                  },
+                });
+              }}
+              className="rounded border border-zinc-800 bg-[#09090b] px-1.5 py-0.5 text-zinc-100"
+            >
+              <option value="cut">Cut</option>
+              <option value="cross_dissolve">Cross Dissolve</option>
+              <option value="fade_through_black">Fade Black</option>
+              <option value="wipe_left">Wipe Left</option>
+              <option value="slide_left">Slide Left</option>
+            </select>
+          </label>
+
+          <label className="flex items-center gap-1">
+            <span className="text-zinc-500">Fit</span>
+            <select
+              value={selectedClip.fit_mode || "cover"}
+              onChange={(e) =>
+                updateClip(selectedClip.id, {
+                  fit_mode: e.target.value as "cover" | "contain",
+                })
+              }
+              className="rounded border border-zinc-800 bg-[#09090b] px-1.5 py-0.5 text-zinc-100"
+            >
+              <option value="cover">Cover (Fill)</option>
+              <option value="contain">Contain (Fit)</option>
+            </select>
+          </label>
+        </div>
+      )}
 
       {/* Scrollable Multi-Track Canvas */}
       <div className="flex flex-1 overflow-auto min-h-0">

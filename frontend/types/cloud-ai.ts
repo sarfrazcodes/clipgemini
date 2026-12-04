@@ -44,25 +44,24 @@ export interface CopilotSuggestionsResponse {
 }
 
 export interface AutoCreateReelRequest {
-  user_instruction?: string;
-  soundtrack_asset_id?: string | null;
-  target_duration_sec?: number | null;
-  include_captions?: boolean;
-  caption_style?: string;
-  max_frames?: number;
+  asset_id: string;
+  prompt?: string;
+  target_duration_seconds?: number;
+  aspect_ratio?: "9:16" | "16:9" | "1:1";
+  editing_style?: string;
+  caption_style?: "off" | "classic" | "bold" | "karaoke" | "minimal" | "pop";
+  caption_script?: "auto" | "original" | "roman";
+  auto_render?: boolean;
 }
 
 export interface AutoCreateReelResponse {
   project_id: string;
   plan_id: string;
   plan_version: number;
-  status: string;
-  frames_sampled: number;
-  clips_selected: number;
-  beats_detected: number;
-  duration_sec: number;
-  soundtrack_request_created?: StudioAssetRequestRead | null;
-  summary: string;
+  selected_clips_count: number;
+  estimated_duration_seconds: number;
+  warnings: string[];
+  notices: string[];
 }
 
 export interface ProductUnderstandingBrief {

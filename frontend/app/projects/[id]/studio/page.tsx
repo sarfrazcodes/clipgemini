@@ -57,6 +57,7 @@ export default function ProjectStudioPage() {
     null
   );
   const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
+  const [guideDismissed, setGuideDismissed] = useState(false);
 
   // Resizable 3-panel widths in pixels (cleanly constrained for 1366x768 & 1920x1080)
   const [leftWidth, setLeftWidth] = useState(260);
@@ -312,6 +313,44 @@ export default function ProjectStudioPage() {
         onTogglePlay={() => setIsPlaying(!isPlaying)}
       />
 
+      {/* Guided Onboarding Strip for new / empty projects */}
+      {!guideDismissed && (assets.length === 0 || planDoc.clips.length === 0) && (
+        <div className="mx-2.5 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-gradient-to-r from-blue-950/40 via-[#111114] to-purple-950/30 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="font-semibold text-blue-300">Quick Start:</span>
+            <span
+              className={
+                assets.length > 0 ? "text-emerald-400 line-through" : "text-zinc-200"
+              }
+            >
+              1. Upload videos, images &amp; audio on the <strong>left</strong>
+            </span>
+            <span className="text-zinc-600">→</span>
+            <span
+              className={
+                planDoc.clips.length > 0
+                  ? "text-emerald-400 line-through"
+                  : "text-zinc-200"
+              }
+            >
+              2. Enter your prompt in <strong>Copilot on the right</strong> (or click Auto Create Reel)
+            </span>
+            <span className="text-zinc-600">→</span>
+            <span className="text-zinc-300">
+              3. Fine-tune on the <strong>timeline</strong> &amp; Export MP4
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGuideDismissed(true)}
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            title="Dismiss guide"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* 3-Panel Resizable Studio with breathing room & rounded panel frames */}
       <div className="flex min-h-0 flex-1 gap-2 overflow-hidden p-2.5">
         {leftOpen && (
@@ -390,6 +429,9 @@ export default function ProjectStudioPage() {
               <CopilotPanel
                 projectId={projectId}
                 creativeMode={creativeBrief?.creative_mode ?? "viral_reel"}
+                defaultVideoAssetId={
+                  assets.find((a) => a.content_type.startsWith("video/"))?.id ?? null
+                }
                 messages={copilotMessages}
                 onMessagesChange={setCopilotMessages}
               />
