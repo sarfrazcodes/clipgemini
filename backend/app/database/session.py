@@ -42,6 +42,7 @@ if _is_sqlite:
 else:
     engine = create_engine(
         _db_url,
+        connect_args={"connect_timeout": 10, "prepare_threshold": None},
         pool_size=5,
         max_overflow=10,
         pool_pre_ping=True,
