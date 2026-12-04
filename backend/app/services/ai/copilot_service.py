@@ -1,3 +1,4 @@
+import inspect
 import json
 from typing import Any
 
@@ -30,7 +31,12 @@ from app.schemas.editing_plan import (
 )
 from app.schemas.transcription import TranscriptWord
 from app.services import editing_plan_service
+from app.services.ai.project_context_builder import (
+    ProjectContextBuilder,
+    ProjectContextSnapshot,
+)
 from app.services.project_service import get_project_or_404
+from app.services.studio_conversation_service import append_studio_message
 from app.services.transcription.subtitle_service import SubtitleSyncService
 from app.services.transcription_service import get_latest_transcription
 
@@ -51,6 +57,7 @@ class CopilotService:
         message: str,
         current_plan: EditingPlanDocument,
         assets: list[MediaAsset],
+        context_snapshot: ProjectContextSnapshot | None = None,
     ) -> tuple[str, list[CopilotOperation]]:
         settings = get_settings()
         if not settings.GEMINI_API_KEY.strip():
@@ -103,9 +110,27 @@ class CopilotService:
             for a in assets
         ]
 
+        mode_instruction = (
+            context_snapshot.system_instruction
+            if context_snapshot is not None
+            else "You are the ClipGemini AI Video Editing Copilot."
+        )
+        brief_json = (
+            json.dumps(context_snapshot.creative_brief)
+            if context_snapshot is not None
+            else "{}"
+        )
+        history_json = (
+            json.dumps(context_snapshot.conversation_history)
+            if context_snapshot is not None
+            else "{}"
+        )
+
         prompt = (
-            "You are the ClipGemini AI Video Editing Copilot.\n"
+            f"{mode_instruction}\n"
             f"User request: {message}\n"
+            f"Creative brief: {brief_json}\n"
+            f"Conversation memory: {history_json}\n"
             f"Current aspect_ratio: {current_plan.aspect_ratio}, target_duration: {current_plan.target_duration_seconds}s\n"
             f"Current timeline clips: {json.dumps(clips_summary)}\n"
             f"Current captions: {json.dumps(captions_summary)}\n"
@@ -113,7 +138,8 @@ class CopilotService:
             "Rules:\n"
             "1. Emit ONLY valid operations from the schema using exact clip_id, asset_id, and caption_id values.\n"
             "2. Do NOT overwrite manually_edited captions unless explicitly asked to edit that caption_id.\n"
-            "3. Never invent shell commands, FFmpeg flags, or unknown asset IDs."
+            "3. Preserve existing manual clip edits unless explicitly asked to change them.\n"
+            "4. Never invent shell commands, FFmpeg flags, or unknown asset IDs."
         )
 
         try:
@@ -453,12 +479,33 @@ def handle_copilot_chat(
     db.add(user_msg)
     db.commit()
 
+    append_studio_message(
+        db,
+        project_id=project_id,
+        role="user",
+        content=message.strip(),
+        message_type="chat",
+        execution_status="completed",
+        client_request_id=client_request_id,
+    )
+
+    context_snapshot = ProjectContextBuilder().build_context(db, project_id)
+
     try:
-        reply_text, ops = copilot_service.propose_operations(
-            message=message.strip(),
-            current_plan=current_doc,
-            assets=assets,
-        )
+        sig = inspect.signature(copilot_service.propose_operations)
+        if "context_snapshot" in sig.parameters:
+            reply_text, ops = copilot_service.propose_operations(
+                message=message.strip(),
+                current_plan=current_doc,
+                assets=assets,
+                context_snapshot=context_snapshot,
+            )
+        else:
+            reply_text, ops = copilot_service.propose_operations(
+                message=message.strip(),
+                current_plan=current_doc,
+                assets=assets,
+            )
 
         saved_plan_read = None
         if ops:
@@ -491,6 +538,18 @@ def handle_copilot_chat(
         db.commit()
         db.refresh(assistant_msg)
 
+        append_studio_message(
+            db,
+            project_id=project_id,
+            role="assistant",
+            content=reply_text,
+            message_type="command" if ops else "chat",
+            operation_json=[o.model_dump() for o in ops],
+            execution_status="completed",
+            related_plan_revision=saved_plan_read.version if saved_plan_read else None,
+            client_request_id=client_request_id,
+        )
+
         return CopilotChatResponse(
             assistant_message=CopilotMessageRead(
                 id=assistant_msg.id,
@@ -516,4 +575,13 @@ def handle_copilot_chat(
         )
         db.add(err_msg)
         db.commit()
+        append_studio_message(
+            db,
+            project_id=project_id,
+            role="assistant",
+            content=exc.message,
+            message_type="error",
+            execution_status="failed",
+            client_request_id=client_request_id,
+        )
         raise

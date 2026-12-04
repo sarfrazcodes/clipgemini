@@ -1,5 +1,40 @@
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, computed_field
+
+AssetRole = Literal[
+    "brand_logo",
+    "product_image",
+    "website_screenshot",
+    "feature_screenshot",
+    "screen_recording",
+    "raw_footage",
+    "b_roll",
+    "character_image",
+    "supporting_image",
+    "dialogue",
+    "narration",
+    "soundtrack",
+    "reference_media",
+    "other",
+]
+
+ALLOWED_ASSET_ROLES: tuple[str, ...] = (
+    "brand_logo",
+    "product_image",
+    "website_screenshot",
+    "feature_screenshot",
+    "screen_recording",
+    "raw_footage",
+    "b_roll",
+    "character_image",
+    "supporting_image",
+    "dialogue",
+    "narration",
+    "soundtrack",
+    "reference_media",
+    "other",
+)
 
 
 class MediaAssetRead(BaseModel):
@@ -18,6 +53,7 @@ class MediaAssetRead(BaseModel):
     audio_codec: str | None
     container_format: str | None
     upload_status: str
+    asset_role: str = "other"
     thumbnail_key: str | None = None
     created_at: datetime
 
@@ -41,3 +77,15 @@ class MediaAssetRead(BaseModel):
     @property
     def has_thumbnail(self) -> bool:
         return bool(self.thumbnail_key)
+
+
+class AssetRoleUpdateRequest(BaseModel):
+    asset_role: AssetRole
+
+
+class AssetCatalogueResponse(BaseModel):
+    project_id: str
+    total_count: int
+    counts_by_type: dict[str, int]
+    counts_by_role: dict[str, int]
+    assets: list[MediaAssetRead]

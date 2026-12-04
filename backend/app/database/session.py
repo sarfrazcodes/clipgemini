@@ -10,23 +10,42 @@ class Base(DeclarativeBase):
     """Base class for all SQLAlchemy ORM models."""
 
 
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize Postgres URIs to SQLAlchemy 2.0 + psycopg driver with SSL when needed."""
+    url = raw_url.strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://") and "+psycopg" not in url:
+        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+    if url.startswith("postgresql+psycopg://") and "sslmode=" not in url:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}sslmode=require"
+    return url
+
+
 settings = get_settings()
-
-_is_sqlite = settings.DATABASE_URL.startswith("sqlite")
-_connect_args = {"check_same_thread": False} if _is_sqlite else {}
-
-engine = create_engine(
-    settings.DATABASE_URL,
-    connect_args=_connect_args,
-    pool_pre_ping=True,
-)
+_db_url = normalize_database_url(settings.DATABASE_URL)
+_is_sqlite = _db_url.startswith("sqlite")
 
 if _is_sqlite:
+    engine = create_engine(
+        _db_url,
+        connect_args={"check_same_thread": False},
+        pool_pre_ping=True,
+    )
+
     @event.listens_for(engine, "connect")
     def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+else:
+    engine = create_engine(
+        _db_url,
+        pool_size=5,
+        max_overflow=10,
+        pool_pre_ping=True,
+    )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

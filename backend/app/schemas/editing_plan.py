@@ -20,6 +20,8 @@ TransitionType = Literal[
     "slide_right",
     "circle_open",
     "radial",
+    "flash_white",
+    "flash_black",
 ]
 ALLOWED_TRANSITION_TYPES: tuple[str, ...] = (
     "cut",
@@ -30,8 +32,99 @@ ALLOWED_TRANSITION_TYPES: tuple[str, ...] = (
     "slide_right",
     "circle_open",
     "radial",
+    "flash_white",
+    "flash_black",
 )
 SfxType = Literal["whoosh", "bass_drop", "riser", "impact", "pop"]
+MotionEffectType = Literal[
+    "static_hold",
+    "zoom_in",
+    "zoom_out",
+    "pan_left",
+    "pan_right",
+    "pan_up",
+    "pan_down",
+    "ken_burns",
+    "zoom_punch",
+    "logo_reveal",
+    "screenshot_feature_zoom",
+]
+ALLOWED_MOTION_EFFECTS: tuple[str, ...] = (
+    "static_hold",
+    "zoom_in",
+    "zoom_out",
+    "pan_left",
+    "pan_right",
+    "pan_up",
+    "pan_down",
+    "ken_burns",
+    "zoom_punch",
+    "logo_reveal",
+    "screenshot_feature_zoom",
+)
+PromoTypographyPreset = Literal[
+    "premium_tech",
+    "minimal_modern",
+    "cinematic",
+    "energetic_startup",
+    "clean_corporate",
+]
+
+
+class MotionSpec(BaseModel):
+    """Validated motion graphics parameters executed deterministically by FFmpeg."""
+
+    effect: MotionEffectType = "static_hold"
+    intensity: float = Field(default=0.35, ge=0.0, le=1.0)
+    focus_x: float = Field(default=0.5, ge=0.1, le=0.9)
+    focus_y: float = Field(default=0.5, ge=0.1, le=0.9)
+
+
+class LogoOverlaySpec(BaseModel):
+    """Persistent brand logo overlay configuration."""
+
+    asset_id: str
+    position: Literal["top_left", "top_right", "bottom_left", "bottom_right", "center"] = "top_right"
+    scale_ratio: float = Field(default=0.14, ge=0.05, le=0.45)
+    opacity: float = Field(default=0.9, ge=0.1, le=1.0)
+    start_time: float = Field(default=0.0, ge=0.0)
+    end_time: float | None = Field(default=None, ge=0.0)
+
+
+class VoiceoverTrackSpec(BaseModel):
+    """Uploaded narration / voiceover track configuration."""
+
+    asset_id: str | None = None
+    volume: float = Field(default=1.0, ge=0.0, le=2.0)
+    start_offset_seconds: float = Field(default=0.0, ge=0.0)
+    duck_music_under_voiceover: bool = True
+
+
+class AudioEnvelopeSpec(BaseModel):
+    """Dynamic soundtrack volume automation for dialogue-first & beat-drop edits."""
+
+    enabled: bool = False
+    dialogue_end_sec: float = Field(default=0.0, ge=0.0)
+    music_intro_volume: float = Field(default=0.08, ge=0.0, le=1.0)
+    buildup_start_sec: float = Field(default=0.0, ge=0.0)
+    drop_sec: float = Field(default=0.0, ge=0.0)
+    music_target_volume: float = Field(default=0.65, ge=0.0, le=1.0)
+
+
+class StoryboardSceneSpec(BaseModel):
+    """Editable Brand Promo storyboard scene mapped onto the shared timeline."""
+
+    scene_id: str
+    purpose: str
+    duration_seconds: float = Field(gt=0.1)
+    asset_ids: list[str] = Field(default_factory=list)
+    asset_roles: list[str] = Field(default_factory=list)
+    visual_composition: str = ""
+    on_screen_text: str = ""
+    voiceover_cue: str = ""
+    motion_effect: MotionEffectType = "zoom_in"
+    transition: TransitionType = "cut"
+    cta_strategy: str = ""
 
 
 class SfxEventSpec(BaseModel):
@@ -93,6 +186,8 @@ class TimelineClipSpec(BaseModel):
     muted: bool = False
     enabled: bool = True
     fit_mode: Literal["cover", "contain"] = "cover"
+    is_screenshot: bool = False
+    motion: MotionSpec = Field(default_factory=MotionSpec)
 
     @model_validator(mode="after")
     def validate_clip_bounds(self) -> "TimelineClipSpec":
@@ -132,6 +227,16 @@ class CaptionItemSpec(BaseModel):
     alignment: Literal["left", "center", "right"] = "center"
     enabled: bool = True
     manually_edited: bool = False
+    text_role: Literal[
+        "caption",
+        "headline",
+        "supporting",
+        "feature_title",
+        "benefit_callout",
+        "brand_name",
+        "cta",
+        "website_url",
+    ] = "caption"
     words: list[CaptionWordTiming] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -153,6 +258,7 @@ class SubtitleStyleSpec(BaseModel):
     text_color: str = "#FFFFFF"
     highlight_color: str = "#FACC15"
     caption_script: Literal["auto", "original", "roman"] = "auto"
+    typography_preset: PromoTypographyPreset | None = None
 
 
 class AudioTrackSpec(BaseModel):
@@ -219,8 +325,13 @@ class EditingPlanDocument(BaseModel):
     recommendations: EditingRecommendations = Field(default_factory=EditingRecommendations)
     subtitles: SubtitleStyleSpec = Field(default_factory=SubtitleStyleSpec)
     background_music: AudioTrackSpec | None = None
+    audio_envelope: AudioEnvelopeSpec | None = None
+    voiceover: VoiceoverTrackSpec | None = None
+    logo_overlay: LogoOverlaySpec | None = None
+    storyboard: list[StoryboardSceneSpec] = Field(default_factory=list)
     beat_sync: BeatSyncSettings | None = None
     transition_intensity: Literal["minimal", "balanced", "dynamic"] = "balanced"
+    reduced_flashing: bool = False
     revision_number: int = 1
     created_at: str = ""
     generation_status: str = "completed"

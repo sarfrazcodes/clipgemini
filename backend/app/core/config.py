@@ -31,6 +31,7 @@ class Settings(BaseSettings):
 
     # Video analysis & cost controls
     ANALYSIS_MAX_FRAMES: int = 12
+    AUTO_REEL_MAX_FRAMES: int = 36
     ANALYSIS_FRAME_WIDTH: int = 768
     ANALYSIS_SCENE_THRESHOLD: float = 0.3
     ANALYSIS_MIN_SCENE_SECONDS: float = 1.0
@@ -38,6 +39,8 @@ class Settings(BaseSettings):
     ELEVENLABS_API_KEY: str = ""
     ELEVENLABS_STT_MODEL: str = "scribe_v3"
     ELEVENLABS_SCRIBE_MODEL: str = ""
+    ELEVENLABS_TTS_MODEL_ID: str = "eleven_multilingual_v2"
+    ELEVENLABS_TTS_VOICE_ID: str = ""
     ELEVENLABS_TIMEOUT_SECONDS: int = 120
     TRANSCRIPTION_DIARIZE_DEFAULT: bool = False
     TRANSCRIPTION_TAG_AUDIO_EVENTS_DEFAULT: bool = True
@@ -54,6 +57,10 @@ class Settings(BaseSettings):
     # Storage
     STORAGE_BACKEND: str = "local"
     LOCAL_STORAGE_PATH: str = str(PROJECT_ROOT / "storage")
+    SUPABASE_BUCKET_ORIGINALS: str = "clipgemini-originals"
+    SUPABASE_BUCKET_DERIVED: str = "clipgemini-derived"
+    SUPABASE_BUCKET_EXPORTS: str = "clipgemini-exports"
+    SUPABASE_SIGNED_URL_TTL: int = 3600
 
     # Cloudflare R2 / S3-compatible
     R2_ACCOUNT_ID: str = ""
@@ -67,8 +74,13 @@ class Settings(BaseSettings):
 
     # Upload limits
     MAX_CLIPS_PER_PROJECT: int = 15
+    MAX_VIDEOS_PER_PROJECT: int = 20
+    MAX_IMAGES_PER_PROJECT: int = 100
+    MAX_AUDIO_PER_PROJECT: int = 10
+    MAX_SINGLE_FILE_MB: int = 50
     MAX_VIDEO_SIZE_MB: int = 200
     MAX_PROJECT_STORAGE_MB: int = 500
+    MAX_TOTAL_APP_STORAGE_MB: int = 950
     UPLOAD_CHUNK_SIZE_BYTES: int = 1024 * 1024  # 1 MB chunks
     ALLOWED_VIDEO_EXTENSIONS: tuple[str, ...] = (".mp4", ".mov", ".webm", ".mkv")
     ALLOWED_IMAGE_EXTENSIONS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
@@ -87,7 +99,13 @@ class Settings(BaseSettings):
 
     @property
     def max_video_size_bytes(self) -> int:
+        if self.STORAGE_BACKEND.lower() == "supabase":
+            return min(self.MAX_SINGLE_FILE_MB, 50) * 1024 * 1024
         return self.MAX_VIDEO_SIZE_MB * 1024 * 1024
+
+    @property
+    def max_single_file_bytes(self) -> int:
+        return self.MAX_SINGLE_FILE_MB * 1024 * 1024
 
     @property
     def max_project_storage_bytes(self) -> int:

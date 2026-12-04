@@ -1,14 +1,18 @@
 from pathlib import Path
 import re
 
-from fastapi import APIRouter, Depends, File, Header, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError, ValidationError
 from app.database.session import get_db
 from app.models.media_asset import MediaAsset
-from app.schemas.media_asset import MediaAssetRead
+from app.schemas.media_asset import (
+    AssetCatalogueResponse,
+    AssetRoleUpdateRequest,
+    MediaAssetRead,
+)
 from app.services import asset_service
 from app.services.storage.base import StorageProvider
 from app.services.storage.factory import get_storage_provider
@@ -69,6 +73,43 @@ def list_project_assets(
 ) -> list[MediaAsset]:
     """List all media assets belonging to a project."""
     return asset_service.list_project_assets(db, project_id)
+
+
+@router.get("/projects/{project_id}/assets/catalogue", response_model=AssetCatalogueResponse)
+def get_project_asset_catalogue(
+    project_id: str,
+    q: str | None = Query(default=None),
+    media_type: str | None = Query(default=None),
+    asset_role: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> AssetCatalogueResponse:
+    """Searchable project asset catalogue with role and media-type summaries."""
+    data = asset_service.search_asset_catalogue(
+        db=db,
+        project_id=project_id,
+        query=q,
+        media_type=media_type,
+        asset_role=asset_role,
+    )
+    return AssetCatalogueResponse(
+        project_id=data["project_id"],
+        total_count=data["total_count"],
+        counts_by_type=data["counts_by_type"],
+        counts_by_role=data["counts_by_role"],
+        assets=[MediaAssetRead.model_validate(a) for a in data["assets"]],
+    )
+
+
+@router.patch("/assets/{asset_id}/role", response_model=MediaAssetRead)
+def update_asset_role(
+    asset_id: str,
+    payload: AssetRoleUpdateRequest,
+    db: Session = Depends(get_db),
+) -> MediaAsset:
+    """Assign or update a MediaAsset's creative role."""
+    return asset_service.update_asset_role(
+        db=db, asset_id=asset_id, asset_role=payload.asset_role
+    )
 
 
 @router.get("/assets/{asset_id}", response_model=MediaAssetRead)

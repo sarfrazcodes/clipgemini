@@ -117,6 +117,10 @@ def process_next_render_job(
         asset_ids = {clip.asset_id for clip in plan_doc.clips}
         if plan_doc.background_music and plan_doc.background_music.asset_id:
             asset_ids.add(plan_doc.background_music.asset_id)
+        if plan_doc.voiceover and plan_doc.voiceover.asset_id:
+            asset_ids.add(plan_doc.voiceover.asset_id)
+        if plan_doc.logo_overlay and plan_doc.logo_overlay.asset_id:
+            asset_ids.add(plan_doc.logo_overlay.asset_id)
         assets = list(
             db.scalars(select(MediaAsset).where(MediaAsset.id.in_(asset_ids))).all()
         )

@@ -73,23 +73,7 @@ async def upload_project_video(
     settings = get_settings()
     get_project_or_404(db, project_id)
 
-    # Check clip count and total project storage before streaming
-    existing_count = db.scalar(
-        select(func.count(MediaAsset.id)).where(MediaAsset.project_id == project_id)
-    ) or 0
-    if existing_count >= settings.MAX_CLIPS_PER_PROJECT:
-        raise AppException(
-            f"Project clip limit reached (max {settings.MAX_CLIPS_PER_PROJECT} clips per project).",
-            status_code=400,
-            error_code="project_limit_reached",
-        )
-
-    existing_bytes = db.scalar(
-        select(func.coalesce(func.sum(MediaAsset.file_size_bytes), 0)).where(
-            MediaAsset.project_id == project_id
-        )
-    ) or 0
-
+    # Check per-media-type limits and total project storage before streaming
     raw_filename = upload_file.filename or ""
     safe_original_name = sanitize_filename(raw_filename)
     ext = Path(safe_original_name).suffix.lower()
@@ -102,6 +86,37 @@ async def upload_project_video(
         raise ValidationError(
             f"Unsupported media format '{ext}'. Supported: MP4, MOV, WebM, MKV, JPG, PNG, WebP, MP3, WAV, AAC, M4A."
         )
+
+    if ext in settings.ALLOWED_IMAGE_EXTENSIONS:
+        type_prefix, type_limit, type_label = "image/", settings.MAX_IMAGES_PER_PROJECT, "images"
+    elif ext in settings.ALLOWED_AUDIO_EXTENSIONS:
+        type_prefix, type_limit, type_label = "audio/", settings.MAX_AUDIO_PER_PROJECT, "audio files"
+    else:
+        video_limit = (
+            min(settings.MAX_VIDEOS_PER_PROJECT, settings.MAX_CLIPS_PER_PROJECT)
+            if settings.MAX_CLIPS_PER_PROJECT < 15
+            else settings.MAX_VIDEOS_PER_PROJECT
+        )
+        type_prefix, type_limit, type_label = "video/", video_limit, "videos"
+
+    existing_type_count = db.scalar(
+        select(func.count(MediaAsset.id)).where(
+            MediaAsset.project_id == project_id,
+            MediaAsset.content_type.like(f"{type_prefix}%"),
+        )
+    ) or 0
+    if existing_type_count >= type_limit:
+        raise AppException(
+            f"Project limit reached (max {type_limit} {type_label} per project).",
+            status_code=400,
+            error_code="project_limit_reached",
+        )
+
+    existing_bytes = db.scalar(
+        select(func.coalesce(func.sum(MediaAsset.file_size_bytes), 0)).where(
+            MediaAsset.project_id == project_id
+        )
+    ) or 0
 
     asset_id = str(uuid.uuid4())
     temp_video_path = storage.allocate_temp_path(f"{project_id}/{asset_id}{ext}")
@@ -232,3 +247,63 @@ def delete_asset(db: Session, asset_id: str, storage: StorageProvider) -> None:
     storage.delete_file(video_key)
     if thumb_key:
         storage.delete_file(thumb_key)
+
+
+def update_asset_role(db: Session, asset_id: str, asset_role: str) -> MediaAsset:
+    """Assign or update the creative role of a MediaAsset."""
+    from app.schemas.media_asset import ALLOWED_ASSET_ROLES
+
+    if asset_role not in ALLOWED_ASSET_ROLES:
+        raise ValidationError(
+            f"Unsupported asset role '{asset_role}'. Allowed: {', '.join(ALLOWED_ASSET_ROLES)}"
+        )
+    asset = get_asset_or_404(db, asset_id)
+    asset.asset_role = asset_role
+    db.commit()
+    db.refresh(asset)
+    return asset
+
+
+def search_asset_catalogue(
+    db: Session,
+    project_id: str,
+    *,
+    query: str | None = None,
+    media_type: str | None = None,
+    asset_role: str | None = None,
+) -> dict:
+    """Searchable project asset catalogue with type and role breakdowns."""
+    assets = list_project_assets(db, project_id)
+    counts_by_type = {"video": 0, "image": 0, "audio": 0}
+    counts_by_role: dict[str, int] = {}
+
+    for a in assets:
+        if a.content_type.startswith("image/"):
+            counts_by_type["image"] += 1
+        elif a.content_type.startswith("audio/"):
+            counts_by_type["audio"] += 1
+        else:
+            counts_by_type["video"] += 1
+        role = a.asset_role or "other"
+        counts_by_role[role] = counts_by_role.get(role, 0) + 1
+
+    filtered = assets
+    if query and query.strip():
+        q = query.strip().lower()
+        filtered = [
+            a
+            for a in filtered
+            if q in a.original_filename.lower() or q in (a.asset_role or "").lower()
+        ]
+    if media_type and media_type in ("video", "image", "audio"):
+        filtered = [a for a in filtered if a.content_type.startswith(f"{media_type}/")]
+    if asset_role and asset_role.strip():
+        filtered = [a for a in filtered if (a.asset_role or "other") == asset_role.strip()]
+
+    return {
+        "project_id": project_id,
+        "total_count": len(filtered),
+        "counts_by_type": counts_by_type,
+        "counts_by_role": counts_by_role,
+        "assets": filtered,
+    }

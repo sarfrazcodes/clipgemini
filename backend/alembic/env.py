@@ -10,14 +10,15 @@ from alembic import context
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import get_settings
-from app.database.session import Base
+from app.database.session import Base, normalize_database_url
 import app.models  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+_db_url = normalize_database_url(settings.DATABASE_URL)
+config.set_main_option("sqlalchemy.url", _db_url)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
@@ -73,7 +74,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            render_as_batch=settings.DATABASE_URL.startswith("sqlite"),
+            render_as_batch=_db_url.startswith("sqlite"),
         )
 
         with context.begin_transaction():

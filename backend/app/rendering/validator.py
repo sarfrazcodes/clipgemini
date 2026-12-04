@@ -5,6 +5,7 @@ from app.core.config import get_settings
 from app.core.exceptions import ValidationError
 from app.models.media_asset import MediaAsset
 from app.schemas.editing_plan import (
+    ALLOWED_MOTION_EFFECTS,
     ALLOWED_TRANSITION_TYPES,
     OUTPUT_PROFILES,
     EditingPlanDocument,
@@ -65,6 +66,10 @@ class RenderValidator:
                 raise ValidationError(
                     f"Unsupported transition type '{clip.transition.type}'."
                 )
+            if clip.motion.effect not in ALLOWED_MOTION_EFFECTS:
+                raise ValidationError(
+                    f"Unsupported motion effect '{clip.motion.effect}'."
+                )
             if clip.transition.duration_seconds < 0.0 or clip.transition.duration_seconds > 2.0:
                 raise ValidationError(
                     f"Transition duration {clip.transition.duration_seconds}s must be between 0.0s and 2.0s."
@@ -115,3 +120,19 @@ class RenderValidator:
             bg_path = asset_paths.get(bg_id)
             if bg_path is None or not bg_path.is_file():
                 raise ValidationError("Background music file is missing from storage.")
+
+        for extra_label, extra_id in (
+            ("Voiceover", plan.voiceover.asset_id if plan.voiceover else None),
+            ("Logo overlay", plan.logo_overlay.asset_id if plan.logo_overlay else None),
+        ):
+            if extra_id:
+                extra_asset = assets_by_id.get(extra_id)
+                if extra_asset is None:
+                    raise ValidationError(f"{extra_label} asset '{extra_id}' does not exist.")
+                if extra_asset.project_id != project_id:
+                    raise ValidationError(
+                        f"{extra_label} asset '{extra_id}' does not belong to project '{project_id}'."
+                    )
+                ep = asset_paths.get(extra_id)
+                if ep is None or not ep.is_file():
+                    raise ValidationError(f"{extra_label} file is missing from storage.")

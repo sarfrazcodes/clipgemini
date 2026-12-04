@@ -45,6 +45,7 @@ storage/uploads/*
 storage/temporary/*
 storage/thumbnails/*
 storage/exports/*
+storage/migration_manifest.json
 !storage/uploads/.gitkeep
 !storage/temporary/.gitkeep
 !storage/thumbnails/.gitkeep

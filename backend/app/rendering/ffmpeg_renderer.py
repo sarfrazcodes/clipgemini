@@ -11,10 +11,13 @@ from app.core.logging import get_logger
 from app.models.render_job import RenderJobStage
 from app.rendering.base import VideoRenderer
 from app.schemas.editing_plan import (
+    AudioEnvelopeSpec,
     AudioTrackSpec,
     EditingPlanDocument,
+    LogoOverlaySpec,
     SfxEventSpec,
     TimelineClipSpec,
+    VoiceoverTrackSpec,
 )
 from app.services.storage.base import StorageCategory, StorageProvider
 from app.services.transcription.subtitle_service import (
@@ -254,10 +257,29 @@ class FFmpegRenderer(VideoRenderer):
             if bg_music and bg_music.asset_id
             else None
         )
+        vo_spec = plan.voiceover
+        vo_path = (
+            asset_paths.get(vo_spec.asset_id)
+            if vo_spec and vo_spec.asset_id
+            else None
+        )
+        logo_spec = plan.logo_overlay
+        logo_path = (
+            asset_paths.get(logo_spec.asset_id)
+            if logo_spec and logo_spec.asset_id
+            else None
+        )
         sfx_events = list(plan.sfx_events or [])[:12]
 
         temp_final = work_dir / "final_output.mp4"
         _report(RenderJobStage.ENCODING_FINAL, 85)
+
+        needs_final_pass = bool(
+            bg_music_path is not None
+            or vo_path is not None
+            or logo_path is not None
+            or sfx_events
+        )
 
         if has_transitions and len(normalized_files) > 1:
             assembled_path = work_dir / "assembled_transitions.mp4"
@@ -269,12 +291,18 @@ class FFmpegRenderer(VideoRenderer):
                 timeout_seconds=settings.RENDER_CONCAT_TIMEOUT_SECONDS,
                 is_cancelled=is_cancelled,
             )
-            if bg_music_path is not None or timeline_ass_path is not None or sfx_events:
+            if needs_final_pass or timeline_ass_path is not None:
                 self._apply_final_audio_and_subtitles(
                     video_path=assembled_path,
                     output_path=temp_final,
                     bg_music=bg_music if bg_music_path is not None else None,
                     bg_music_path=bg_music_path,
+                    audio_envelope=plan.audio_envelope,
+                    voiceover=vo_spec if vo_path is not None else None,
+                    voiceover_path=vo_path,
+                    logo_overlay=logo_spec if logo_path is not None else None,
+                    logo_path=logo_path,
+                    target_width=plan.width,
                     sfx_events=sfx_events,
                     work_dir=work_dir,
                     timeline_ass_path=timeline_ass_path,
@@ -283,7 +311,7 @@ class FFmpegRenderer(VideoRenderer):
                 )
             else:
                 shutil.move(str(assembled_path), str(temp_final))
-        elif bg_music_path is not None or sfx_events:
+        elif needs_final_pass:
             concat_list = work_dir / "concat.txt"
             concat_lines = [
                 f"file '{p.resolve().as_posix()}'" for p in normalized_files
@@ -302,6 +330,12 @@ class FFmpegRenderer(VideoRenderer):
                 output_path=temp_final,
                 bg_music=bg_music if bg_music_path is not None else None,
                 bg_music_path=bg_music_path,
+                audio_envelope=plan.audio_envelope,
+                voiceover=vo_spec if vo_path is not None else None,
+                voiceover_path=vo_path,
+                logo_overlay=logo_spec if logo_path is not None else None,
+                logo_path=logo_path,
+                target_width=plan.width,
                 sfx_events=sfx_events,
                 work_dir=work_dir,
                 timeline_ass_path=timeline_ass_path,
@@ -357,25 +391,36 @@ class FFmpegRenderer(VideoRenderer):
             escaped_ass = escape_ffmpeg_filter_path(str(ass_subtitle_path.resolve()))
             subtitle_filter = f",ass='{escaped_ass}'"
 
-        video_filter = (
-            f"[0:v]setpts=PTS/{speed:.4f},"
-            f"scale={target_width}:{target_height}:force_original_aspect_ratio=increase,"
-            f"crop={target_width}:{target_height},"
-            f"setsar=1,fps={target_fps}{subtitle_filter},format=yuv420p[vout]"
-        )
-
         if clip.item_type == "image":
+            video_filter = self._build_image_motion_filter(
+                clip=clip,
+                target_width=target_width,
+                target_height=target_height,
+                target_fps=target_fps,
+                expected_duration=expected_duration,
+                subtitle_filter=subtitle_filter,
+            )
             cmd: list[str] = [
                 "ffmpeg",
                 "-y",
-                "-loop",
-                "1",
-                "-t",
-                f"{expected_duration:.3f}",
                 "-i",
                 str(source_path),
             ]
         else:
+            if clip.is_screenshot or clip.fit_mode == "contain":
+                scale_crop = (
+                    f"scale={target_width}:{target_height}:force_original_aspect_ratio=decrease,"
+                    f"pad={target_width}:{target_height}:(ow-iw)/2:(oh-ih)/2:color=#0b1120"
+                )
+            else:
+                scale_crop = (
+                    f"scale={target_width}:{target_height}:force_original_aspect_ratio=increase,"
+                    f"crop={target_width}:{target_height}"
+                )
+            video_filter = (
+                f"[0:v]setpts=PTS/{speed:.4f},{scale_crop},"
+                f"setsar=1,fps={target_fps}{subtitle_filter},format=yuv420p[vout]"
+            )
             cmd = [
                 "ffmpeg",
                 "-y",
@@ -536,6 +581,8 @@ class FFmpegRenderer(VideoRenderer):
             "slide_right": "slideright",
             "circle_open": "circleopen",
             "radial": "radial",
+            "flash_white": "fadewhite",
+            "flash_black": "fadeblack",
         }
 
         durations = [
@@ -632,6 +679,87 @@ class FFmpegRenderer(VideoRenderer):
             is_cancelled=is_cancelled,
         )
 
+    def _build_image_motion_filter(
+        self,
+        *,
+        clip: TimelineClipSpec,
+        target_width: int,
+        target_height: int,
+        target_fps: int,
+        expected_duration: float,
+        subtitle_filter: str,
+    ) -> str:
+        """Build deterministic, jitter-free FFmpeg zoompan motion filter for images/screenshots."""
+        d_frames = max(2, int(round(expected_duration * target_fps)))
+        up_w = target_width * 2
+        up_h = target_height * 2
+
+        if clip.is_screenshot or clip.fit_mode == "contain":
+            prep = (
+                f"scale={up_w}:{up_h}:force_original_aspect_ratio=decrease,"
+                f"pad={up_w}:{up_h}:(ow-iw)/2:(oh-ih)/2:color=#0b1120,setsar=1"
+            )
+        else:
+            prep = (
+                f"scale={up_w}:{up_h}:force_original_aspect_ratio=increase,"
+                f"crop={up_w}:{up_h},setsar=1"
+            )
+
+        eff = clip.motion.effect
+        inten = max(0.05, min(1.0, clip.motion.intensity))
+        fx = max(0.1, min(0.9, clip.motion.focus_x))
+        fy = max(0.1, min(0.9, clip.motion.focus_y))
+        denom = max(1, d_frames - 1)
+
+        if eff in ("zoom_in", "logo_reveal"):
+            z_expr = f"1+{0.18 * inten:.3f}*(on/{denom})"
+            x_expr = "iw/2-(iw/zoom/2)"
+            y_expr = "ih/2-(ih/zoom/2)"
+        elif eff == "zoom_out":
+            max_z = 1.0 + 0.18 * inten
+            z_expr = f"{max_z:.3f}-{0.18 * inten:.3f}*(on/{denom})"
+            x_expr = "iw/2-(iw/zoom/2)"
+            y_expr = "ih/2-(ih/zoom/2)"
+        elif eff == "zoom_punch":
+            punch_frames = max(2, int(round(d_frames * 0.35)))
+            z_expr = f"1+{0.22 * inten:.3f}*(1-min(1,on/{punch_frames}))"
+            x_expr = "iw/2-(iw/zoom/2)"
+            y_expr = "ih/2-(ih/zoom/2)"
+        elif eff == "pan_left":
+            z_expr = "1.14"
+            x_expr = f"(iw-iw/zoom)*(1-on/{denom})"
+            y_expr = "ih/2-(ih/zoom/2)"
+        elif eff == "pan_right":
+            z_expr = "1.14"
+            x_expr = f"(iw-iw/zoom)*(on/{denom})"
+            y_expr = "ih/2-(ih/zoom/2)"
+        elif eff == "pan_up":
+            z_expr = "1.14"
+            x_expr = "iw/2-(iw/zoom/2)"
+            y_expr = f"(ih-ih/zoom)*(1-on/{denom})"
+        elif eff == "pan_down":
+            z_expr = "1.14"
+            x_expr = "iw/2-(iw/zoom/2)"
+            y_expr = f"(ih-ih/zoom)*(on/{denom})"
+        elif eff == "ken_burns":
+            z_expr = f"1+{0.16 * inten:.3f}*(on/{denom})"
+            x_expr = f"(iw-iw/zoom)*(0.2+0.6*(on/{denom}))"
+            y_expr = f"(ih-ih/zoom)*(0.3+0.4*(on/{denom}))"
+        elif eff == "screenshot_feature_zoom":
+            z_expr = f"1+{0.24 * max(0.25, inten):.3f}*(on/{denom})"
+            x_expr = f"clip({fx:.2f}*iw-(iw/zoom/2),0,iw-iw/zoom)"
+            y_expr = f"clip({fy:.2f}*ih-(ih/zoom/2),0,ih-ih/zoom)"
+        else:  # static_hold
+            z_expr = "1"
+            x_expr = "iw/2-(iw/zoom/2)"
+            y_expr = "ih/2-(ih/zoom/2)"
+
+        return (
+            f"[0:v]{prep},"
+            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={d_frames}:s={target_width}x{target_height}:fps={target_fps}"
+            f"{subtitle_filter},format=yuv420p[vout]"
+        )
+
     def _generate_sfx_wav(self, sfx_type: str, dur: float, out_path: Path) -> bool:
         """Synthesize clean procedural SFX locally via FFmpeg lavfi (no GPU/credits)."""
         if out_path.is_file():
@@ -679,6 +807,12 @@ class FFmpegRenderer(VideoRenderer):
         output_path: Path,
         bg_music: AudioTrackSpec | None,
         bg_music_path: Path | None,
+        audio_envelope: AudioEnvelopeSpec | None = None,
+        voiceover: VoiceoverTrackSpec | None = None,
+        voiceover_path: Path | None = None,
+        logo_overlay: LogoOverlaySpec | None = None,
+        logo_path: Path | None = None,
+        target_width: int = 1080,
         sfx_events: list[SfxEventSpec] | None = None,
         work_dir: Path | None = None,
         timeline_ass_path: Path | None,
@@ -691,10 +825,43 @@ class FFmpegRenderer(VideoRenderer):
 
         cmd: list[str] = ["ffmpeg", "-y", "-i", str(video_path)]
         filter_parts: list[str] = []
+        next_input_idx = 1
+
+        # Video chain: optional Logo Overlay + optional ASS Subtitles
+        v_cur = "[0:v]"
+        needs_v_encode = False
+
+        if logo_overlay is not None and logo_path is not None and logo_path.is_file():
+            needs_v_encode = True
+            logo_idx = next_input_idx
+            next_input_idx += 1
+            cmd.extend(["-i", str(logo_path)])
+            logo_w = max(48, int(round(target_width * logo_overlay.scale_ratio)))
+            pos_map = {
+                "top_left": "24:24",
+                "top_right": "W-w-24:24",
+                "bottom_left": "24:H-h-24",
+                "bottom_right": "W-w-24:H-h-24",
+                "center": "(W-w)/2:(H-h)/2",
+            }
+            xy = pos_map.get(logo_overlay.position, "W-w-24:24")
+            filter_parts.append(
+                f"[{logo_idx}:v]scale={logo_w}:-1,format=rgba,colorchannelmixer=aa={logo_overlay.opacity:.2f}[logo_rgba]"
+            )
+            enable_expr = ""
+            if logo_overlay.end_time is not None and logo_overlay.end_time > logo_overlay.start_time:
+                enable_expr = f":enable='between(t,{logo_overlay.start_time:.2f},{logo_overlay.end_time:.2f})'"
+            filter_parts.append(f"{v_cur}[logo_rgba]overlay={xy}{enable_expr}[v_logo]")
+            v_cur = "[v_logo]"
 
         if timeline_ass_path is not None and timeline_ass_path.is_file():
+            needs_v_encode = True
             escaped_ass = escape_ffmpeg_filter_path(str(timeline_ass_path.resolve()))
-            filter_parts.append(f"[0:v]ass='{escaped_ass}',format=yuv420p[vout]")
+            filter_parts.append(f"{v_cur}ass='{escaped_ass}'[v_sub]")
+            v_cur = "[v_sub]"
+
+        if needs_v_encode:
+            filter_parts.append(f"{v_cur}format=yuv420p[vout]")
             v_map = "[vout]"
             v_encode = [
                 "-c:v",
@@ -710,9 +877,23 @@ class FFmpegRenderer(VideoRenderer):
             v_map = "0:v"
             v_encode = ["-c:v", "copy"]
 
-        next_input_idx = 1
         base_audio_label = "[0:a]"
         has_custom_audio_mix = False
+
+        # Voiceover track (if provided)
+        vo_ready_label: str | None = None
+        if voiceover is not None and voiceover_path is not None and voiceover_path.is_file():
+            has_custom_audio_mix = True
+            vo_idx = next_input_idx
+            next_input_idx += 1
+            if voiceover.start_offset_seconds > 0:
+                cmd.extend(["-ss", f"{voiceover.start_offset_seconds:.3f}"])
+            cmd.extend(["-t", f"{video_dur:.3f}", "-i", str(voiceover_path)])
+            filter_parts.append(
+                f"[{vo_idx}:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+                f"apad,atrim=0:{video_dur:.3f},asetpts=PTS-STARTPTS,volume={voiceover.volume:.3f}[vo_ready]"
+            )
+            vo_ready_label = "[vo_ready]"
 
         if bg_music is not None and bg_music_path is not None:
             has_custom_audio_mix = True
@@ -734,13 +915,48 @@ class FFmpegRenderer(VideoRenderer):
                 fades.append(f"afade=t=out:st={fade_start:.3f}:d={fade_out:.3f}")
             fade_chain = ("," + ",".join(fades)) if fades else ""
 
+            if audio_envelope is not None and audio_envelope.enabled:
+                intro_v = max(0.0, min(1.0, audio_envelope.music_intro_volume))
+                target_v = max(0.0, min(1.0, audio_envelope.music_target_volume))
+                b_start = max(0.0, audio_envelope.buildup_start_sec)
+                d_sec = max(b_start + 0.1, audio_envelope.drop_sec)
+                vol_filter = (
+                    f"volume='if(lt(t,{b_start:.3f}),{intro_v:.3f},"
+                    f"if(lt(t,{d_sec:.3f}),{intro_v:.3f}+({target_v:.3f}-{intro_v:.3f})*(t-{b_start:.3f})/{(d_sec - b_start):.3f},"
+                    f"{target_v:.3f}))':eval=frame"
+                )
+            else:
+                vol_filter = f"volume={bg_music.volume:.3f}"
+
             filter_parts.append(
                 f"[{bg_idx}:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
                 f"apad,atrim=0:{video_dur:.3f},asetpts=PTS-STARTPTS{fade_chain},"
-                f"volume={bg_music.volume:.3f}[bg_ready]"
+                f"{vol_filter}[bg_ready]"
             )
 
-            if bg_music.mute_original_audio:
+            if vo_ready_label is not None:
+                if voiceover and voiceover.duck_music_under_voiceover:
+                    filter_parts.append(f"{vo_ready_label}asplit=2[vo_sc][vo_mix]")
+                    filter_parts.append(
+                        "[bg_ready][vo_sc]sidechaincompress=threshold=0.03:ratio=4:attack=50:release=350[bg_ducked]"
+                    )
+                    bg_final = "[bg_ducked]"
+                    vo_mix = "[vo_mix]"
+                else:
+                    bg_final = "[bg_ready]"
+                    vo_mix = vo_ready_label
+                if bg_music.mute_original_audio:
+                    filter_parts.append(
+                        f"{vo_mix}{bg_final}amix=inputs=2:duration=first:normalize=0[a_base]"
+                    )
+                else:
+                    filter_parts.append(
+                        f"[0:a]volume={bg_music.original_audio_volume:.3f}[orig_mix]"
+                    )
+                    filter_parts.append(
+                        f"[orig_mix]{vo_mix}{bg_final}amix=inputs=3:duration=first:normalize=0[a_base]"
+                    )
+            elif bg_music.mute_original_audio:
                 filter_parts.append("[bg_ready]anull[a_base]")
             elif bg_music.duck_under_speech and bg_music.preserve_speech:
                 filter_parts.append(
@@ -759,6 +975,11 @@ class FFmpegRenderer(VideoRenderer):
                 filter_parts.append(
                     "[orig_mix][bg_ready]amix=inputs=2:duration=first:normalize=0[a_base]"
                 )
+            base_audio_label = "[a_base]"
+        elif vo_ready_label is not None:
+            filter_parts.append(
+                f"[0:a]{vo_ready_label}amix=inputs=2:duration=first:normalize=0[a_base]"
+            )
             base_audio_label = "[a_base]"
 
         # Mix timed SFX events when present

@@ -39,6 +39,10 @@ from app.schemas.editing_plan import (
     TransitionType,
 )
 from app.schemas.transcription import TranscriptWord
+from app.services.ai.project_context_builder import (
+    ProjectContextBuilder,
+    ProjectContextSnapshot,
+)
 from app.services.audio.beat_sync_service import BeatSynchronizationService
 from app.services.audio.music_analysis_service import MusicAnalysisService
 from app.services.project_service import get_project_or_404
@@ -212,11 +216,15 @@ class AutoEditDirector:
                     "Soundtrack beat confidence is low; proceeding with editorial pacing without forced beat snapping."
                 )
 
-        # 4. Call Gemini Auto Edit Director for structured editorial decisions
+        # 4. Reconstruct full ProjectContextSnapshot & call Gemini Auto Edit Director
+        context_snapshot = ProjectContextBuilder().build_context(
+            db, project_id, selected_asset_ids=request.video_asset_ids
+        )
         director_plan = self._call_gemini_director(
             request=request,
             candidates=candidates,
             music_analysis=music_analysis,
+            context_snapshot=context_snapshot,
         )
 
         # 5. Validate every Gemini decision against real candidates & allowlists
@@ -514,6 +522,7 @@ class AutoEditDirector:
         request: AutoEditRequest,
         candidates: list[CandidateSegment],
         music_analysis: MusicAnalysis | None,
+        context_snapshot: ProjectContextSnapshot | None = None,
     ) -> _GeminiAutoEditPlan:
         settings = get_settings()
         if not settings.GEMINI_API_KEY.strip():
@@ -555,9 +564,20 @@ class AutoEditDirector:
                 "musical_sections": music_analysis.musical_sections[:16],
             }
 
+        mode_inst = (
+            context_snapshot.system_instruction
+            if context_snapshot is not None
+            else "You are the ClipGemini AI Auto Edit Director."
+        )
+        brief_json = (
+            json.dumps(context_snapshot.creative_brief)
+            if context_snapshot is not None
+            else "{}"
+        )
         prompt = (
-            "You are the ClipGemini AI Auto Edit Director (Pass 1: Draft Cut).\n"
+            f"{mode_inst} (Pass 1: Draft Cut)\n"
             f"User instructions: {request.prompt}\n"
+            f"Creative brief: {brief_json}\n"
             f"Target duration: {request.target_duration_seconds}s | Aspect ratio: {request.aspect_ratio}\n"
             f"Editing style: {request.editing_style} | Transition intensity: {request.transition_intensity}\n"
             f"Music analysis: {json.dumps(music_payload)}\n"

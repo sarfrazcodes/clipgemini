@@ -41,6 +41,7 @@ class MediaAsset(Base):
     audio_codec: Mapped[str | None] = mapped_column(String(64), nullable=True)
     container_format: Mapped[str | None] = mapped_column(String(128), nullable=True)
     upload_status: Mapped[str] = mapped_column(String(32), default="completed", nullable=False)
+    asset_role: Mapped[str] = mapped_column(String(48), default="other", nullable=False)
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
