@@ -8,7 +8,7 @@ import { MediaLibraryPanel } from "@/components/studio/media-library-panel";
 import { TimelinePanel } from "@/components/studio/timeline-panel";
 import { VideoPreviewPanel } from "@/components/studio/video-preview-panel";
 import { CaptionEditorPanel } from "@/components/studio/caption-editor-panel";
-import { CopilotPanel } from "@/components/studio/copilot-panel";
+import { CreativeDirectorSidebar } from "@/components/studio/creative-director-sidebar";
 import { BrandPromoModal } from "@/components/studio/brand-promo-modal";
 import { CreativeBriefModal } from "@/components/studio/creative-brief-modal";
 import { ViralReelModal } from "@/components/studio/viral-reel-modal";
@@ -53,15 +53,14 @@ export default function ProjectStudioPage() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [creativeBrief, setCreativeBrief] =
     useState<ProjectCreativeBriefRead | null>(null);
-  const [musicAnalysis, setMusicAnalysis] = useState<MusicAnalysisRead | null>(
-    null
-  );
+  const [musicAnalysis] = useState<MusicAnalysisRead | null>(null);
   const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
   const [guideDismissed, setGuideDismissed] = useState(false);
 
-  // Resizable 3-panel widths in pixels (cleanly constrained for 1366x768 & 1920x1080)
+  // Resizable 3-panel + timeline sizes in pixels
   const [leftWidth, setLeftWidth] = useState(260);
   const [rightWidth, setRightWidth] = useState(340);
+  const [timelineHeight, setTimelineHeight] = useState(296);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
 
@@ -235,12 +234,14 @@ export default function ProjectStudioPage() {
     pasteClipboardClip,
   ]);
 
-  function startResize(side: "left" | "right") {
+  function startResize(side: "left" | "right" | "timeline") {
     const onMove = (ev: MouseEvent) => {
       if (side === "left") {
         setLeftWidth(Math.max(220, Math.min(340, ev.clientX)));
+      } else if (side === "right") {
+        setRightWidth(Math.max(280, Math.min(460, window.innerWidth - ev.clientX)));
       } else {
-        setRightWidth(Math.max(280, Math.min(440, window.innerWidth - ev.clientX)));
+        setTimelineHeight(Math.max(220, Math.min(460, window.innerHeight - ev.clientY - 16)));
       }
     };
     const onUp = () => {
@@ -405,7 +406,15 @@ export default function ProjectStudioPage() {
             </div>
           )}
 
-          <div className="h-[296px] shrink-0 overflow-hidden rounded-xl border border-zinc-800/80 bg-[#111114]">
+          <div
+            onMouseDown={() => startResize("timeline")}
+            className="h-1 shrink-0 cursor-row-resize rounded-full bg-zinc-800/70 transition-colors hover:bg-blue-500"
+          />
+
+          <div
+            style={{ height: `${timelineHeight}px` }}
+            className="shrink-0 overflow-hidden rounded-xl border border-zinc-800/80 bg-[#111114]"
+          >
             <TimelinePanel
               assetsById={assetsById}
               transcriptsByAssetId={transcriptsByAssetId}
@@ -426,14 +435,13 @@ export default function ProjectStudioPage() {
               style={{ width: `${rightWidth}px` }}
               className="h-full shrink-0 overflow-hidden rounded-xl border border-zinc-800/80 bg-[#111114]"
             >
-              <CopilotPanel
+              <CreativeDirectorSidebar
                 projectId={projectId}
                 creativeMode={creativeBrief?.creative_mode ?? "viral_reel"}
-                defaultVideoAssetId={
-                  assets.find((a) => a.content_type.startsWith("video/"))?.id ?? null
-                }
+                assets={assets}
                 messages={copilotMessages}
                 onMessagesChange={setCopilotMessages}
+                onAssetsChanged={() => void loadWorkspace()}
               />
             </div>
           </>

@@ -28,7 +28,7 @@ def _unlink_quietly(path: Path | None) -> None:
 
 
 def list_project_assets(db: Session, project_id: str) -> list[MediaAsset]:
-    """Return all media assets for a project ordered newest first."""
+    """Return all media assets for a project ordered by user display order then newest first."""
     get_project_or_404(db, project_id)
     try:
         stmt = (
@@ -36,7 +36,11 @@ def list_project_assets(db: Session, project_id: str) -> list[MediaAsset]:
             .where(MediaAsset.project_id == project_id)
             .order_by(MediaAsset.created_at.desc())
         )
-        return list(db.scalars(stmt).all())
+        rows = list(db.scalars(stmt).all())
+        rows.sort(
+            key=lambda a: int((a.metadata_json or {}).get("display_order", 1_000_000))
+        )
+        return rows
     except SQLAlchemyError as exc:
         logger.exception("Database error listing assets for project %s", project_id)
         raise AppException(
@@ -62,16 +66,45 @@ def get_asset_or_404(db: Session, asset_id: str) -> MediaAsset:
     return asset
 
 
+def reorder_project_assets(
+    db: Session, project_id: str, ordered_asset_ids: list[str]
+) -> list[MediaAsset]:
+    """Persist display order across project media assets without altering upload history."""
+    assets = list_project_assets(db, project_id)
+    by_id = {a.id: a for a in assets}
+    order_map = {aid: idx for idx, aid in enumerate(ordered_asset_ids) if aid in by_id}
+    next_idx = len(order_map)
+    for asset in assets:
+        meta = dict(asset.metadata_json or {})
+        if asset.id in order_map:
+            meta["display_order"] = order_map[asset.id]
+        else:
+            meta["display_order"] = next_idx
+            next_idx += 1
+        asset.metadata_json = meta
+    db.commit()
+    return list_project_assets(db, project_id)
+
+
 async def upload_project_video(
     db: Session,
     project_id: str,
     upload_file: UploadFile,
     storage: StorageProvider,
     analyzer: VideoAnalyzer,
+    asset_role: str = "other",
 ) -> MediaAsset:
     """Validate, stream to temp storage, probe with FFprobe, thumbnail, and persist."""
+    from app.schemas.media_asset import ALLOWED_ASSET_ROLES
+
     settings = get_settings()
     get_project_or_404(db, project_id)
+
+    clean_role = (asset_role or "other").strip()
+    if clean_role not in ALLOWED_ASSET_ROLES:
+        raise ValidationError(
+            f"Unsupported asset role '{clean_role}'. Allowed: {', '.join(ALLOWED_ASSET_ROLES)}"
+        )
 
     # Check per-media-type limits and total project storage before streaming
     raw_filename = upload_file.filename or ""
@@ -99,18 +132,25 @@ async def upload_project_video(
         )
         type_prefix, type_limit, type_label = "video/", video_limit, "videos"
 
-    existing_type_count = db.scalar(
-        select(func.count(MediaAsset.id)).where(
-            MediaAsset.project_id == project_id,
-            MediaAsset.content_type.like(f"{type_prefix}%"),
-        )
-    ) or 0
-    if existing_type_count >= type_limit:
-        raise AppException(
-            f"Project limit reached (max {type_limit} {type_label} per project).",
-            status_code=400,
-            error_code="project_limit_reached",
-        )
+    if clean_role == "reference_reel":
+        if ext not in settings.ALLOWED_VIDEO_EXTENSIONS:
+            raise ValidationError(
+                "Reference reel must be a video file (MP4, MOV, WebM, MKV)."
+            )
+    else:
+        existing_type_count = db.scalar(
+            select(func.count(MediaAsset.id)).where(
+                MediaAsset.project_id == project_id,
+                MediaAsset.content_type.like(f"{type_prefix}%"),
+                MediaAsset.asset_role != "reference_reel",
+            )
+        ) or 0
+        if existing_type_count >= type_limit:
+            raise AppException(
+                f"Project limit reached (max {type_limit} {type_label} per project).",
+                status_code=400,
+                error_code="project_limit_reached",
+            )
 
     existing_bytes = db.scalar(
         select(func.coalesce(func.sum(MediaAsset.file_size_bytes), 0)).where(
@@ -201,6 +241,7 @@ async def upload_project_video(
             audio_codec=metadata.get("audio_codec"),
             container_format=metadata.get("container_format"),
             upload_status="completed",
+            asset_role=clean_role,
             metadata_json=metadata,
         )
 
@@ -262,6 +303,26 @@ def update_asset_role(db: Session, asset_id: str, asset_role: str) -> MediaAsset
     db.commit()
     db.refresh(asset)
     return asset
+
+
+def reorder_project_assets(
+    db: Session, project_id: str, ordered_asset_ids: list[str]
+) -> list[MediaAsset]:
+    """Persist display order across project media assets without altering upload history."""
+    assets = list_project_assets(db, project_id)
+    by_id = {a.id: a for a in assets}
+    order_map = {aid: idx for idx, aid in enumerate(ordered_asset_ids) if aid in by_id}
+    next_idx = len(order_map)
+    for asset in assets:
+        meta = dict(asset.metadata_json or {})
+        if asset.id in order_map:
+            meta["display_order"] = order_map[asset.id]
+        else:
+            meta["display_order"] = next_idx
+            next_idx += 1
+        asset.metadata_json = meta
+    db.commit()
+    return list_project_assets(db, project_id)
 
 
 def search_asset_catalogue(

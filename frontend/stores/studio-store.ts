@@ -133,7 +133,7 @@ interface StudioState {
   generateCaptionsFromTranscripts: (
     transcriptsByAssetId: Record<string, TranscriptionRead>,
     scriptMode?: "auto" | "roman" | "original"
-  ) => void;
+  ) => { generatedCount: number; missingTranscripts: number };
   addCaption: (caption: CaptionItemSpec) => void;
   updateCaption: (captionId: string, patch: Partial<CaptionItemSpec>) => void;
   splitCaption: (captionId: string) => void;
@@ -422,23 +422,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   generateCaptionsFromTranscripts: (transcriptsByAssetId, scriptMode = "auto") => {
+    let generatedCount = 0;
+    let missingTranscripts = 0;
     get().mutatePlan((doc) => {
-      const manual = doc.captions.filter((c) => c.manually_edited);
+      const manual = doc.captions.filter(
+        (c) => c.manually_edited && c.text.trim().toLowerCase() !== "new caption"
+      );
       const generated: CaptionItemSpec[] = [];
       const styleId = doc.subtitles?.style_id || "classic";
       const pos = doc.subtitles?.position || "bottom";
       const fsize = doc.subtitles?.font_size || 48;
 
       for (const clip of doc.clips) {
-        if (!clip.enabled) continue;
+        if (!clip.enabled || clip.item_type !== "video") continue;
         const tr = transcriptsByAssetId[clip.asset_id];
-        if (!tr || tr.status !== "completed") continue;
+        if (!tr || tr.status !== "completed") {
+          missingTranscripts += 1;
+          continue;
+        }
         const useRoman: boolean =
           scriptMode === "roman" ||
           (scriptMode === "auto" && tr.romanization_status === "completed");
         const words: TranscriptWord[] =
           useRoman && tr.romanized_words?.length ? tr.romanized_words : tr.words;
-        if (!words?.length) continue;
+        if (!words?.length) {
+          missingTranscripts += 1;
+          continue;
+        }
 
         // Group intersecting words into readable ~3.2s phrases
         const mapped: CaptionWordTiming[] = words
@@ -516,13 +526,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         flush();
       }
 
+      generatedCount = generated.length;
+      if (generatedCount === 0 && manual.length === 0) {
+        return doc;
+      }
       const merged = [...manual, ...generated].sort((a, b) => a.start_time - b.start_time);
       return {
         ...doc,
         captions: merged,
-        subtitles: { ...doc.subtitles, enabled: true, caption_script: scriptMode },
+        subtitles: { ...doc.subtitles, enabled: merged.length > 0, caption_script: scriptMode },
       };
     });
+    return { generatedCount, missingTranscripts };
   },
 
   addCaption: (caption) => {

@@ -292,7 +292,13 @@ export function TimelinePanel({
                   | "cross_dissolve"
                   | "fade_through_black"
                   | "wipe_left"
-                  | "slide_left";
+                  | "slide_left"
+                  | "zoom_transition"
+                  | "whip_pan"
+                  | "blur_transition"
+                  | "glitch"
+                  | "flash_white"
+                  | "flash_black";
                 updateClip(selectedClip.id, {
                   transition: {
                     type: tType,
@@ -309,6 +315,12 @@ export function TimelinePanel({
               <option value="fade_through_black">Fade Black</option>
               <option value="wipe_left">Wipe Left</option>
               <option value="slide_left">Slide Left</option>
+              <option value="zoom_transition">Zoom Transition</option>
+              <option value="whip_pan">Whip Pan</option>
+              <option value="blur_transition">Blur Transition</option>
+              <option value="glitch">Glitch Pixelize</option>
+              <option value="flash_white">Flash White</option>
+              <option value="flash_black">Flash Black</option>
             </select>
           </label>
 

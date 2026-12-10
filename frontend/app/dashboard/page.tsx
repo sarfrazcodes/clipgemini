@@ -8,7 +8,6 @@ import {
   Clapperboard,
   Database,
   FileAudio,
-  Film,
   HardDrive,
   Image as ImageIcon,
   Megaphone,
@@ -16,12 +15,14 @@ import {
   RefreshCw,
   Sparkles,
   UploadCloud,
+  Wand2,
   X,
 } from "lucide-react";
 import { Sidebar, type DashboardTab } from "@/components/dashboard/sidebar";
 import { EmptyProjects } from "@/components/dashboard/empty-projects";
 import { RecentProjects } from "@/components/dashboard/recent-projects";
 import { CreateProjectModal } from "@/components/dashboard/create-project-modal";
+import { CreateReelWizard } from "@/components/dashboard/create-reel-wizard";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/services/api";
 import type { CreativeMode } from "@/types/creative-brief";
@@ -44,6 +45,7 @@ export default function DashboardPage() {
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
   const [storageHealth, setStorageHealth] = useState<StorageHealthRead | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [welcomeOpen, setWelcomeOpen] = useState(() => {
     try {
       return (
@@ -258,18 +260,50 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              <Button
-                size="sm"
-                onClick={() => openCreateWithMode("viral_reel")}
-                className="shrink-0 bg-blue-600 text-white hover:bg-blue-500"
-              >
-                <Plus className="h-4 w-4" />
-                Create New Project
-              </Button>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => setWizardOpen(true)}
+                  className="bg-blue-600 text-white hover:bg-blue-500"
+                >
+                  <Wand2 className="h-4 w-4" />
+                  Create New Reel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openCreateWithMode("viral_reel")}
+                >
+                  <Plus className="h-4 w-4" />
+                  Quick Project
+                </Button>
+              </div>
             </div>
 
-            {/* Dual Creative Mode Cards */}
-            <div className="mt-6 grid gap-4 text-left sm:grid-cols-2">
+            {/* Three Creative Launch Cards */}
+            <div className="mt-6 grid gap-4 text-left sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={() => setWizardOpen(true)}
+                className="group flex flex-col justify-between rounded-xl border border-emerald-500/35 bg-[#0d101c]/90 p-5 transition hover:border-emerald-400/70 hover:bg-[#121628]"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                        <Wand2 className="h-4 w-4" />
+                      </div>
+                      <span className="text-sm font-semibold text-zinc-100">
+                        CREATE NEW REEL
+                      </span>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-zinc-500 transition group-hover:translate-x-0.5 group-hover:text-emerald-400" />
+                  </div>
+                  <p className="mt-2.5 text-xs leading-relaxed text-zinc-400">
+                    3-step guided wizard: multi-video upload, reference reel style analysis, and stock discovery.
+                  </p>
+                </div>
+              </button>
               <button
                 type="button"
                 onClick={() => openCreateWithMode("brand_promo")}
@@ -529,6 +563,15 @@ export default function DashboardPage() {
         initialMode={selectedMode}
         onClose={() => setModalOpen(false)}
         onCreate={handleCreateProject}
+      />
+
+      <CreateReelWizard
+        open={wizardOpen}
+        onClose={() => setWizardOpen(false)}
+        onCompleted={(projectId) => {
+          setWizardOpen(false);
+          router.push(`/projects/${projectId}/studio`);
+        }}
       />
 
       {welcomeOpen && (

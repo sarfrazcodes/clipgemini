@@ -22,6 +22,10 @@ TransitionType = Literal[
     "radial",
     "flash_white",
     "flash_black",
+    "zoom_transition",
+    "whip_pan",
+    "blur_transition",
+    "glitch",
 ]
 ALLOWED_TRANSITION_TYPES: tuple[str, ...] = (
     "cut",
@@ -34,16 +38,23 @@ ALLOWED_TRANSITION_TYPES: tuple[str, ...] = (
     "radial",
     "flash_white",
     "flash_black",
+    "zoom_transition",
+    "whip_pan",
+    "blur_transition",
+    "glitch",
 )
 SfxType = Literal["whoosh", "bass_drop", "riser", "impact", "pop"]
 MotionEffectType = Literal[
     "static_hold",
     "zoom_in",
     "zoom_out",
+    "push_in",
+    "pull_back",
     "pan_left",
     "pan_right",
     "pan_up",
     "pan_down",
+    "whip_pan",
     "ken_burns",
     "zoom_punch",
     "logo_reveal",
@@ -53,10 +64,13 @@ ALLOWED_MOTION_EFFECTS: tuple[str, ...] = (
     "static_hold",
     "zoom_in",
     "zoom_out",
+    "push_in",
+    "pull_back",
     "pan_left",
     "pan_right",
     "pan_up",
     "pan_down",
+    "whip_pan",
     "ken_burns",
     "zoom_punch",
     "logo_reveal",
@@ -71,6 +85,15 @@ PromoTypographyPreset = Literal[
 ]
 
 
+class MotionKeyframeSpec(BaseModel):
+    """Keyframe controlling deterministic zoom and camera target over time."""
+
+    time_offset_sec: float = Field(default=0.0, ge=0.0)
+    zoom: float = Field(default=1.0, ge=1.0, le=2.0)
+    focus_x: float = Field(default=0.5, ge=0.1, le=0.9)
+    focus_y: float = Field(default=0.5, ge=0.1, le=0.9)
+
+
 class MotionSpec(BaseModel):
     """Validated motion graphics parameters executed deterministically by FFmpeg."""
 
@@ -78,6 +101,7 @@ class MotionSpec(BaseModel):
     intensity: float = Field(default=0.35, ge=0.0, le=1.0)
     focus_x: float = Field(default=0.5, ge=0.1, le=0.9)
     focus_y: float = Field(default=0.5, ge=0.1, le=0.9)
+    keyframes: list[MotionKeyframeSpec] = Field(default_factory=list)
 
 
 class LogoOverlaySpec(BaseModel):
@@ -185,7 +209,7 @@ class TimelineClipSpec(BaseModel):
     volume: float = Field(default=1.0, ge=0.0, le=2.0)
     muted: bool = False
     enabled: bool = True
-    fit_mode: Literal["cover", "contain"] = "cover"
+    fit_mode: Literal["cover", "contain", "blur_bg"] = "cover"
     is_screenshot: bool = False
     motion: MotionSpec = Field(default_factory=MotionSpec)
 
@@ -197,6 +221,37 @@ class TimelineClipSpec(BaseModel):
             self.clip_duration_seconds = round(
                 (self.source_end_sec - self.source_start_sec) / self.playback_speed, 3
             )
+        return self
+
+
+class OverlayGraphicSpec(BaseModel):
+    """Animated UI card / HUD / data callout synchronized to canonical timeline."""
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    recipe_id: Literal[
+        "floating_ui_card",
+        "dashboard_showcase",
+        "browser_window",
+        "mobile_mockup",
+        "stat_counter",
+        "timeline_diagram",
+        "news_card",
+        "kinetic_headline",
+    ] = "floating_ui_card"
+    title: str = Field(min_length=1)
+    subtitle: str = ""
+    metric_value: str = ""
+    start_time: float = Field(ge=0.0)
+    end_time: float = Field(ge=0.1)
+    position: Literal["top", "center", "bottom"] = "top"
+    accent_color: str = "#3B82F6"
+    asset_id: str | None = None
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def validate_graphic_bounds(self) -> "OverlayGraphicSpec":
+        if self.end_time <= self.start_time:
+            raise ValueError("Overlay graphic end_time must exceed start_time.")
         return self
 
 
@@ -231,12 +286,19 @@ class CaptionItemSpec(BaseModel):
         "caption",
         "headline",
         "supporting",
+        "label",
         "feature_title",
         "benefit_callout",
         "brand_name",
         "cta",
         "website_url",
     ] = "caption"
+    font_family: str = "DejaVu Sans"
+    font_weight: Literal["normal", "bold", "extrabold"] = "bold"
+    background_color: str | None = None
+    entry_animation: Literal["none", "fade", "pop", "slide_up"] = "none"
+    exit_animation: Literal["none", "fade"] = "none"
+    animation_duration_sec: float = Field(default=0.18, ge=0.0, le=1.0)
     words: list[CaptionWordTiming] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -304,7 +366,8 @@ class EditingPlanDocument(BaseModel):
     AI Copilot, and FFmpegRenderer.
     """
 
-    schema_version: str = "1.0"
+    schema_version: str = "2.0"
+    pipeline_mode: Literal["ffmpeg", "hyperframes_hybrid"] = "ffmpeg"
     project_id: str = ""
     user_prompt: str = ""
     editing_style: str = "cinematic"
@@ -319,6 +382,7 @@ class EditingPlanDocument(BaseModel):
     insufficient_footage_notice: str | None = None
     clips: list[TimelineClipSpec] = Field(default_factory=list)
     overlay_clips: list[TimelineClipSpec] = Field(default_factory=list)
+    overlay_graphics: list[OverlayGraphicSpec] = Field(default_factory=list)
     audio_clips: list[TimelineClipSpec] = Field(default_factory=list)
     captions: list[CaptionItemSpec] = Field(default_factory=list)
     sfx_events: list[SfxEventSpec] = Field(default_factory=list)
@@ -332,6 +396,10 @@ class EditingPlanDocument(BaseModel):
     beat_sync: BeatSyncSettings | None = None
     transition_intensity: Literal["minimal", "balanced", "dynamic"] = "balanced"
     reduced_flashing: bool = False
+    reference_inspired: bool = False
+    reference_profile_id: str | None = None
+    creative_rationale: str = ""
+    credits_manifest: list[dict[str, str]] = Field(default_factory=list)
     revision_number: int = 1
     created_at: str = ""
     generation_status: str = "completed"

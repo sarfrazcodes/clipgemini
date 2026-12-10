@@ -10,7 +10,9 @@ from app.models.github_repo import GitHubRepositoryReference
 from app.models.media_asset import MediaAsset
 from app.models.music_analysis import MusicAnalysis
 from app.models.project import Project, ProjectStatus
+from app.models.reference_style import ReferenceStyleProfile
 from app.models.render_job import RenderJob, RenderJobStage, RenderJobStatus
+from app.models.stock_media import StockMediaRecord
 from app.models.studio_asset_request import StudioAssetRequest
 from app.models.studio_conversation import StudioConversation, StudioMessage
 from app.models.transcription import (
@@ -27,6 +29,8 @@ __all__ = [
     "StudioConversation",
     "StudioMessage",
     "StudioAssetRequest",
+    "ReferenceStyleProfile",
+    "StockMediaRecord",
     "BrandAssetAnalysis",
     "GitHubRepositoryReference",
     "CopilotMessage",

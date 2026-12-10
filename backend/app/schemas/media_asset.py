@@ -8,14 +8,21 @@ AssetRole = Literal[
     "website_screenshot",
     "feature_screenshot",
     "screen_recording",
+    "product_demo",
+    "source_footage",
     "raw_footage",
     "b_roll",
+    "additional_broll",
     "character_image",
     "supporting_image",
     "dialogue",
     "narration",
+    "voiceover",
     "soundtrack",
+    "sound_effect",
     "reference_media",
+    "reference_reel",
+    "stock_media",
     "other",
 ]
 
@@ -25,14 +32,21 @@ ALLOWED_ASSET_ROLES: tuple[str, ...] = (
     "website_screenshot",
     "feature_screenshot",
     "screen_recording",
+    "product_demo",
+    "source_footage",
     "raw_footage",
     "b_roll",
+    "additional_broll",
     "character_image",
     "supporting_image",
     "dialogue",
     "narration",
+    "voiceover",
     "soundtrack",
+    "sound_effect",
     "reference_media",
+    "reference_reel",
+    "stock_media",
     "other",
 )
 
@@ -55,7 +69,24 @@ class MediaAssetRead(BaseModel):
     upload_status: str
     asset_role: str = "other"
     thumbnail_key: str | None = None
+    metadata_json: dict | None = None
     created_at: datetime
+
+    @computed_field
+    @property
+    def orientation(self) -> str | None:
+        if self.width and self.height:
+            if self.height > self.width:
+                return "portrait"
+            if self.width == self.height:
+                return "square"
+            return "landscape"
+        return None
+
+    @computed_field
+    @property
+    def has_audio(self) -> bool:
+        return bool(self.audio_codec) or self.content_type.startswith("audio/")
 
     @computed_field
     @property
@@ -81,6 +112,10 @@ class MediaAssetRead(BaseModel):
 
 class AssetRoleUpdateRequest(BaseModel):
     asset_role: AssetRole
+
+
+class AssetReorderRequest(BaseModel):
+    asset_ids: list[str]
 
 
 class AssetCatalogueResponse(BaseModel):

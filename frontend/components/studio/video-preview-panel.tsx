@@ -1,7 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import { Film, Maximize2, Pause, Play } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Film,
+  Maximize2,
+  Pause,
+  Play,
+  SquareDashed,
+} from "lucide-react";
 import { resolveActiveVisualClip } from "@/lib/timeline-preview";
 import { apiClient } from "@/services/api";
 import { useStudioStore } from "@/stores/studio-store";
@@ -24,12 +32,16 @@ export function VideoPreviewPanel({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
 
+  const [showSafeZone, setShowSafeZone] = useState(false);
+  const [fitCover, setFitCover] = useState(false);
+
   const {
     planDoc,
     playheadSec,
     isPlaying,
     setPlayheadSec,
     setIsPlaying,
+    setAspectRatio,
     updateCaption,
   } = useStudioStore();
 
@@ -236,7 +248,12 @@ export function VideoPreviewPanel({
                 <img
                   src={apiClient.getAssetThumbnailUrl(activeClip.asset_id)}
                   alt={activeClip.original_filename || "Image clip"}
-                  className="h-full w-full object-contain"
+                  className={cn(
+                    "h-full w-full",
+                    fitCover || activeClip.fit_mode === "cover"
+                      ? "object-cover"
+                      : "object-contain"
+                  )}
                 />
               ) : (
                 <video
@@ -251,7 +268,12 @@ export function VideoPreviewPanel({
                       if (isPlaying) void vid.play().catch(() => {});
                     }
                   }}
-                  className="h-full w-full object-contain"
+                  className={cn(
+                    "h-full w-full",
+                    fitCover || activeClip.fit_mode === "cover"
+                      ? "object-cover"
+                      : "object-contain"
+                  )}
                 />
               )
             ) : (
@@ -368,6 +390,10 @@ export function VideoPreviewPanel({
             )}
           </div>
 
+          {showSafeZone && (
+            <div className="pointer-events-none absolute inset-x-[10%] inset-y-[12%] z-20 rounded border border-dashed border-amber-400/60" />
+          )}
+
           {activeAsset && (
             <span className="pointer-events-none absolute top-2.5 left-2.5 max-w-[60%] truncate rounded-full bg-black/70 px-2.5 py-0.5 font-mono text-[10px] text-zinc-300 backdrop-blur-sm">
               {activeAsset.original_filename}
@@ -377,7 +403,16 @@ export function VideoPreviewPanel({
       </div>
 
       {/* Transport Bar */}
-      <div className="mt-2.5 flex w-full max-w-2xl shrink-0 items-center gap-3 rounded-md border border-zinc-800 bg-[#111114] px-3 py-1.5">
+      <div className="mt-2.5 flex w-full max-w-2xl shrink-0 items-center gap-2.5 rounded-md border border-zinc-800 bg-[#111114] px-3 py-1.5">
+        <button
+          type="button"
+          onClick={() => setPlayheadSec(Math.max(0, playheadSec - 1 / 30))}
+          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          title="Step backward 1 frame"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+        </button>
+
         <button
           type="button"
           onClick={() => {
@@ -394,6 +429,19 @@ export function VideoPreviewPanel({
           ) : (
             <Play className="h-4 w-4" />
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setPlayheadSec(
+              Math.min(planDoc.estimated_duration_seconds, playheadSec + 1 / 30)
+            )
+          }
+          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          title="Step forward 1 frame"
+        >
+          <ChevronRight className="h-3.5 w-3.5" />
         </button>
 
         <span className="font-mono text-[11px] text-zinc-300">
@@ -413,6 +461,45 @@ export function VideoPreviewPanel({
         <span className="font-mono text-[11px] text-zinc-500">
           {planDoc.estimated_duration_seconds.toFixed(1)}s
         </span>
+
+        <select
+          value={planDoc.aspect_ratio}
+          onChange={(e) =>
+            setAspectRatio(e.target.value as "9:16" | "16:9" | "1:1")
+          }
+          title="Aspect ratio"
+          className="rounded border border-zinc-800 bg-[#09090b] px-1.5 py-0.5 text-[10px] text-zinc-300"
+        >
+          <option value="9:16">9:16</option>
+          <option value="16:9">16:9</option>
+          <option value="1:1">1:1</option>
+        </select>
+
+        <button
+          type="button"
+          onClick={() => setFitCover((v) => !v)}
+          className={cn(
+            "rounded px-1.5 py-0.5 text-[10px] transition-colors",
+            fitCover ? "bg-blue-600/20 text-blue-300" : "text-zinc-400 hover:bg-zinc-800"
+          )}
+          title="Toggle Cover / Contain preview scaling"
+        >
+          {fitCover ? "Fill" : "Fit"}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowSafeZone((v) => !v)}
+          className={cn(
+            "rounded p-1 transition-colors",
+            showSafeZone
+              ? "bg-amber-500/20 text-amber-300"
+              : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          )}
+          title="Toggle Safe-Zone Guides"
+        >
+          <SquareDashed className="h-3.5 w-3.5" />
+        </button>
 
         <button
           type="button"

@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Bot, Loader2, Send, Sparkles, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiClient } from "@/services/api";
+import { ApiError, apiClient } from "@/services/api";
 import { useStudioStore } from "@/stores/studio-store";
 import type { CopilotMessageRead } from "@/types/copilot";
 import type { CreativeMode } from "@/types/creative-brief";
 import type {
   CopilotSuggestionItem,
+  StructuredErrorDetails,
   StudioAssetRequestRead,
 } from "@/types/cloud-ai";
 
@@ -45,7 +46,9 @@ export function CopilotPanel({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [autoCreating, setAutoCreating] = useState(false);
+  const [lastPrompt, setLastPrompt] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<StructuredErrorDetails | undefined>(undefined);
   const [suggestions, setSuggestions] = useState<CopilotSuggestionItem[]>([]);
   const [assetRequests, setAssetRequests] = useState<StudioAssetRequestRead[]>([]);
   const sendingRef = useRef(false);
@@ -133,7 +136,9 @@ export function CopilotPanel({
 
     sendingRef.current = true;
     setSending(true);
+    setLastPrompt(text);
     setError(null);
+    setErrorDetails(undefined);
     if (!textOverride) setInput("");
 
     reqSeqRef.current += 1;
@@ -173,9 +178,14 @@ export function CopilotPanel({
         return [...prev, res.assistant_message];
       });
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "AI Copilot request failed."
-      );
+      if (err instanceof ApiError) {
+        setError(err.message);
+        setErrorDetails(err.details);
+      } else {
+        setError(
+          err instanceof Error ? err.message : "AI Copilot request failed."
+        );
+      }
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -243,9 +253,33 @@ export function CopilotPanel({
         )}
 
         {error && (
-          <div className="flex items-start gap-2 rounded-2xl border border-red-900/60 bg-red-950/40 px-3.5 py-2.5 text-[11px] text-red-300">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
-            <span className="break-words">{error}</span>
+          <div className="space-y-1.5 rounded-2xl border border-red-900/60 bg-red-950/40 px-3.5 py-2.5 text-[11px] text-red-300">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+                <span className="break-words">{error}</span>
+              </div>
+              {lastPrompt && (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => void handleSend(lastPrompt)}
+                  className="shrink-0 rounded bg-red-900/60 px-2 py-0.5 text-[9px] font-semibold text-red-100 hover:bg-red-800"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+            {errorDetails?.validation_errors &&
+              errorDetails.validation_errors.length > 0 && (
+                <ul className="max-h-24 space-y-1 overflow-y-auto rounded bg-black/40 p-1.5 font-mono text-[9px] text-red-200">
+                  {errorDetails.validation_errors.map((ve, i) => (
+                    <li key={`${ve.field_location}-${i}`} className="break-words">
+                      {ve.field_location}: {ve.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
           </div>
         )}
 

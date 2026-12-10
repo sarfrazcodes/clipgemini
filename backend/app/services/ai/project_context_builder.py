@@ -9,6 +9,8 @@ from app.models.editing_plan import EditingPlan, PlanGenerationStatus
 from app.models.github_repo import GitHubRepositoryReference
 from app.models.media_asset import MediaAsset
 from app.models.music_analysis import MusicAnalysis
+from app.models.reference_style import ReferenceStyleProfile
+from app.models.stock_media import StockMediaRecord
 from app.models.studio_asset_request import StudioAssetRequest
 from app.models.transcription import TranscriptionStatus
 from app.models.video_analysis import AnalysisStatus, VideoAnalysis
@@ -58,6 +60,8 @@ class ProjectContextSnapshot(BaseModel):
     conversation_history: dict[str, Any] = Field(default_factory=dict)
     asset_requests: list[dict[str, Any]] = Field(default_factory=list)
     github_product_brief: dict[str, Any] = Field(default_factory=dict)
+    reference_style_profile: dict[str, Any] = Field(default_factory=dict)
+    stock_media_provenance: list[dict[str, Any]] = Field(default_factory=list)
     constraints: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -102,7 +106,7 @@ class ProjectContextBuilder:
             counts_by_role[role] = counts_by_role.get(role, 0) + 1
 
         prioritized_assets = sorted(
-            assets,
+            [a for a in assets if (a.asset_role or "other") != "reference_reel"],
             key=lambda a: (
                 0 if a.id in selected_set else 1,
                 0 if a.asset_role == "brand_logo" else (1 if (a.asset_role and a.asset_role != "other") else 2),
@@ -291,6 +295,38 @@ class ProjectContextBuilder:
             else {}
         )
 
+        ref_row = db.scalar(
+            select(ReferenceStyleProfile).where(
+                ReferenceStyleProfile.project_id == project_id,
+                ReferenceStyleProfile.status == "completed",
+            )
+        )
+        ref_profile_summary = (
+            {
+                "id": ref_row.id,
+                "human_summary": ref_row.human_summary,
+                **(ref_row.profile_json or {}),
+            }
+            if ref_row
+            else {}
+        )
+
+        stock_rows = db.scalars(
+            select(StockMediaRecord)
+            .where(StockMediaRecord.project_id == project_id)
+            .order_by(StockMediaRecord.downloaded_at.desc())
+        ).all()
+        stock_summary = [
+            {
+                "asset_id": s.asset_id,
+                "provider": s.provider,
+                "creator": s.creator,
+                "license_name": s.license_name,
+                "attribution": s.attribution_requirements,
+            }
+            for s in stock_rows[:20]
+        ]
+
         snapshot_payload: dict[str, Any] = {
             "context_version": "1.0",
             "creative_mode": mode,
@@ -341,8 +377,10 @@ class ProjectContextBuilder:
             },
             "asset_requests": asset_requests_summary,
             "github_product_brief": github_brief,
+            "reference_style_profile": ref_profile_summary,
+            "stock_media_provenance": stock_summary,
             "constraints": {
-                "supported_aspect_ratios": ["9:16", "16:9", "1:1"],
+                "supported_aspect_ratios": ["9:16", "16:9", "1:1", "4:5"],
                 "supported_transitions": [
                     "cut",
                     "cross_dissolve",
@@ -352,6 +390,12 @@ class ProjectContextBuilder:
                     "slide_right",
                     "circle_open",
                     "radial",
+                    "flash_white",
+                    "flash_black",
+                    "zoom_transition",
+                    "whip_pan",
+                    "blur_transition",
+                    "glitch",
                 ],
                 "preserve_manual_edits": True,
             },

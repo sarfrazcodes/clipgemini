@@ -333,7 +333,11 @@ def analyze_project_assets(
     assets = list(
         db.scalars(
             select(MediaAsset)
-            .where(MediaAsset.project_id == project_id)
+            .where(
+                MediaAsset.project_id == project_id,
+                MediaAsset.content_type.like("video/%"),
+                MediaAsset.asset_role != "reference_reel",
+            )
             .order_by(MediaAsset.created_at.desc())
         ).all()
     )
@@ -372,7 +376,11 @@ def get_project_analyses(db: Session, project_id: str) -> ProjectAnalysisRespons
     assets = list(
         db.scalars(
             select(MediaAsset)
-            .where(MediaAsset.project_id == project_id)
+            .where(
+                MediaAsset.project_id == project_id,
+                MediaAsset.content_type.like("video/%"),
+                MediaAsset.asset_role != "reference_reel",
+            )
             .order_by(MediaAsset.created_at.desc())
         ).all()
     )

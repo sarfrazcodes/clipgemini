@@ -6,6 +6,7 @@ from app.schemas.editing_plan import (
     CaptionItemSpec,
     CaptionPresetId,
     EditingPlanDocument,
+    OverlayGraphicSpec,
     TimelineClipSpec,
 )
 from app.schemas.transcription import TranscriptWord
@@ -222,7 +223,7 @@ class SubtitleSyncService:
         tokens = text.split()
         lines: list[str] = []
         current = ""
-        for tok in tokens:
+        for idx, tok in enumerate(tokens):
             if not current:
                 current = tok
             elif len(current) + 1 + len(tok) <= max_chars_per_line:
@@ -231,8 +232,7 @@ class SubtitleSyncService:
                 lines.append(current)
                 current = tok
                 if len(lines) >= max_lines - 1:
-                    # Put remaining words on the final allowed line
-                    rest_idx = tokens.index(tok)
+                    current = " ".join(tokens[idx:])
                     break
         if current:
             lines.append(current)
@@ -325,20 +325,24 @@ class SubtitleSyncService:
         play_res_x: int,
         play_res_y: int,
         max_duration_sec: float | None = None,
+        overlay_graphics: list[OverlayGraphicSpec] | None = None,
     ) -> str:
-        """Render editable CaptionItemSpec timeline entries into ASS with 5 style presets."""
+        """Render editable CaptionItemSpec and OverlayGraphicSpec timeline entries into ASS."""
         active = [c for c in captions if c.enabled and c.text.strip()]
-        if not active:
+        active_gfx = [
+            g for g in (overlay_graphics or []) if g.enabled and g.title.strip() and g.end_time > g.start_time
+        ]
+        if not active and not active_gfx:
             return ""
 
-        first = active[0]
+        first = active[0] if active else None
         base_style = SubtitleStyleConfig(
-            preset=first.style_id,
-            font_size=first.font_size,
-            position=first.position,
-            primary_color=first.text_color,
-            highlight_color=first.highlight_color,
-            background_opacity=first.background_opacity,
+            preset=first.style_id if first else "bold",
+            font_size=first.font_size if first else 42,
+            position=first.position if first else "bottom",
+            primary_color=first.text_color if first else "#FFFFFF",
+            highlight_color=first.highlight_color if first else "#FACC15",
+            background_opacity=first.background_opacity if first else 0.75,
         )
         # Build header using base_style, then emit per-item overrides where needed
         header_only = self.render_ass(
@@ -363,17 +367,30 @@ class SubtitleSyncService:
             if end_t <= start_t:
                 continue
 
+            safe_y_default = {"top": 12.0, "center": 50.0, "bottom": 86.0}[cap.position]
             an = align_map.get((cap.position, cap.alignment), 2)
             pos_tag = ""
             if cap.position_x is not None or cap.position_y is not None:
-                default_y = {"top": 12.0, "center": 50.0, "bottom": 88.0}[cap.position]
-                px = int(round(((cap.position_x if cap.position_x is not None else 50.0) / 100.0) * play_res_x))
-                py = int(round(((cap.position_y if cap.position_y is not None else default_y) / 100.0) * play_res_y))
+                px_pct = max(8.0, min(92.0, cap.position_x if cap.position_x is not None else 50.0))
+                py_pct = max(8.0, min(92.0, cap.position_y if cap.position_y is not None else safe_y_default))
+                px = int(round((px_pct / 100.0) * play_res_x))
+                py = int(round((py_pct / 100.0) * play_res_y))
                 an = 5
                 pos_tag = f"\\pos({px},{py})"
 
+            font_tag = f"\\fn{cap.font_family}" if cap.font_family else ""
+            bold_tag = "\\b1" if cap.font_weight in ("bold", "extrabold") else "\\b0"
+            anim_ms = max(60, int(round(cap.animation_duration_sec * 1000)))
+            anim_tag = ""
+            if cap.entry_animation == "fade" or cap.exit_animation == "fade":
+                anim_tag += f"\\fad({anim_ms if cap.entry_animation == 'fade' else 0},{anim_ms if cap.exit_animation == 'fade' else 0})"
+            if cap.entry_animation == "pop":
+                anim_tag += f"\\fscx85\\fscy85\\t(0,{anim_ms},\\fscx100\\fscy100)"
+            elif cap.entry_animation == "slide_up":
+                anim_tag += f"\\fad({anim_ms},0)\\fscx95\\fscy95\\t(0,{anim_ms},\\fscx100\\fscy100)"
+
             color_tag = f"\\c{_hex_to_ass_bgr(cap.text_color, '00')}&"
-            if cap.style_id == "pop":
+            if cap.style_id == "pop" and cap.text_role == "caption":
                 color_tag = f"\\c{_hex_to_ass_bgr('#FACC15', '00')}&"
             size_tag = f"\\fs{cap.font_size}"
 
@@ -383,14 +400,55 @@ class SubtitleSyncService:
                     dur_cs = max(5, int(round((w.end - w.start) * 100)))
                     k_parts.append(f"{{\\kf{dur_cs}}}{w.text}")
                 body = " ".join(k_parts)
-                override = f"{{\\an{an}{pos_tag}{size_tag}\\1c{_hex_to_ass_bgr(cap.highlight_color, '00')}&\\2c{_hex_to_ass_bgr(cap.text_color, '00')}&}}"
+                override = (
+                    f"{{\\an{an}{pos_tag}{font_tag}{bold_tag}{size_tag}{anim_tag}"
+                    f"\\1c{_hex_to_ass_bgr(cap.highlight_color, '00')}&"
+                    f"\\2c{_hex_to_ass_bgr(cap.text_color, '00')}&}}"
+                )
             else:
                 body = cap.text.replace("\n", "\\N")
-                override = f"{{\\an{an}{pos_tag}{size_tag}{color_tag}}}"
+                override = f"{{\\an{an}{pos_tag}{font_tag}{bold_tag}{size_tag}{color_tag}{anim_tag}}}"
 
             events.append(
                 f"Dialogue: 0,{_format_ass_ts(start_t)},{_format_ass_ts(end_t)},"
                 f"Default,,0,0,0,,{override}{body}"
+            )
+
+        # Render vector-drawn floating motion-graphic cards in ASS for native FFmpeg reliability
+        for g in active_gfx:
+            g_start = max(0.0, g.start_time)
+            g_end = min(g.end_time, max_duration_sec) if max_duration_sec is not None else g.end_time
+            if g_end <= g_start:
+                continue
+            card_w = int(round(play_res_x * 0.78))
+            card_h = int(round(play_res_y * 0.10)) if play_res_y > play_res_x else int(round(play_res_y * 0.18))
+            left_x = int(round((play_res_x - card_w) / 2))
+            top_y = (
+                int(round(play_res_y * 0.12))
+                if g.position == "top"
+                else (
+                    int(round(play_res_y * 0.42))
+                    if g.position == "center"
+                    else int(round(play_res_y * 0.68))
+                )
+            )
+            accent = _hex_to_ass_bgr(g.accent_color, "00")
+            card_bg = _hex_to_ass_bgr("#0F172A", "20")
+            box_draw = f"m 0 0 l {card_w} 0 l {card_w} {card_h} l 0 {card_h}"
+            events.append(
+                f"Dialogue: 1,{_format_ass_ts(g_start)},{_format_ass_ts(g_end)},"
+                f"Default,,0,0,0,,{{\\an7\\pos({left_x},{top_y})\\bord3\\shad0"
+                f"\\1c{card_bg}&\\3c{accent}&\\fad(150,150)\\p1}}{box_draw}{{\\p0}}"
+            )
+            tag_label = g.recipe_id.replace("_", " ").upper()
+            metric = f"{g.metric_value.strip()}  " if g.metric_value.strip() else ""
+            card_title = f"{metric}{g.title.strip()}"
+            sub_line = f"\\N{{\\fs26\\b0\\c&HDBEAFE&}}{g.subtitle.strip()}" if g.subtitle.strip() else ""
+            events.append(
+                f"Dialogue: 2,{_format_ass_ts(g_start)},{_format_ass_ts(g_end)},"
+                f"Default,,0,0,0,,{{\\an7\\pos({left_x + 28},{top_y + 22})\\bord0\\shad0"
+                f"\\fs20\\b1\\c{accent}&\\fad(150,150)}}{tag_label}\\N"
+                f"{{\\fs36\\b1\\c&HFFFFFF&}}{card_title}{sub_line}"
             )
 
         return header_only + "\n".join(events) + "\n"

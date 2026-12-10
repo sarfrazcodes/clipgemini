@@ -16,7 +16,11 @@ export type TransitionType =
   | "circle_open"
   | "radial"
   | "flash_white"
-  | "flash_black";
+  | "flash_black"
+  | "zoom_transition"
+  | "whip_pan"
+  | "blur_transition"
+  | "glitch";
 
 export interface ClipTransitionSpec {
   type: TransitionType;
@@ -74,9 +78,31 @@ export interface TimelineClipSpec {
   volume: number;
   muted: boolean;
   enabled: boolean;
-  fit_mode: "cover" | "contain";
+  fit_mode: "cover" | "contain" | "blur_bg";
   is_screenshot?: boolean;
   motion?: MotionSpec;
+}
+
+export interface OverlayGraphicSpec {
+  id: string;
+  recipe_id:
+    | "floating_ui_card"
+    | "dashboard_showcase"
+    | "browser_window"
+    | "mobile_mockup"
+    | "stat_counter"
+    | "timeline_diagram"
+    | "news_card"
+    | "kinetic_headline";
+  title: string;
+  subtitle?: string;
+  metric_value?: string;
+  start_time: number;
+  end_time: number;
+  position: "top" | "center" | "bottom";
+  accent_color: string;
+  asset_id?: string | null;
+  enabled: boolean;
 }
 
 export interface CaptionWordTiming {
@@ -131,10 +157,13 @@ export type MotionEffectType =
   | "static_hold"
   | "zoom_in"
   | "zoom_out"
+  | "push_in"
+  | "pull_back"
   | "pan_left"
   | "pan_right"
   | "pan_up"
   | "pan_down"
+  | "whip_pan"
   | "ken_burns"
   | "zoom_punch"
   | "logo_reveal"
@@ -203,6 +232,7 @@ export interface SfxEventSpec {
 
 export interface EditingPlanDocument {
   schema_version: string;
+  pipeline_mode?: "ffmpeg" | "hyperframes_hybrid";
   project_id: string;
   user_prompt: string;
   editing_style: string;
@@ -217,6 +247,7 @@ export interface EditingPlanDocument {
   insufficient_footage_notice: string | null;
   clips: TimelineClipSpec[];
   overlay_clips: TimelineClipSpec[];
+  overlay_graphics?: OverlayGraphicSpec[];
   audio_clips: TimelineClipSpec[];
   captions: CaptionItemSpec[];
   sfx_events?: SfxEventSpec[];

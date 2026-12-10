@@ -142,12 +142,11 @@ class FFmpegRenderer(VideoRenderer):
         _report(RenderJobStage.PREPARING_CLIPS, 5)
         _check_cancel()
 
-        subtitle_service = SubtitleSyncService() if captions_enabled else None
+        subtitle_service = SubtitleSyncService()
         active_style = subtitle_style or SubtitleStyleConfig()
         has_timeline_captions = bool(
-            captions_enabled
-            and plan.captions
-            and any(c.enabled and c.text.strip() for c in plan.captions)
+            (captions_enabled and plan.captions and any(c.enabled and c.text.strip() for c in plan.captions))
+            or (plan.overlay_graphics and any(g.enabled and g.title.strip() for g in plan.overlay_graphics))
         )
 
         mute_orig = bool(plan.background_music and plan.background_music.mute_original_audio)
@@ -227,17 +226,19 @@ class FFmpegRenderer(VideoRenderer):
         _report(RenderJobStage.CONCATENATING_CLIPS, 80)
 
         timeline_ass_path: Path | None = None
-        if has_timeline_captions and subtitle_service is not None:
+        if has_timeline_captions:
             total_est = (
                 plan.estimated_duration_seconds
                 if plan.estimated_duration_seconds > 0
                 else sum(c.clip_duration_seconds for c in ordered_clips)
             )
+            ass_caps = plan.captions if captions_enabled else []
             ass_text = subtitle_service.render_caption_items_ass(
-                plan.captions,
+                ass_caps,
                 play_res_x=plan.width,
                 play_res_y=plan.height,
                 max_duration_sec=total_est if total_est > 0 else None,
+                overlay_graphics=plan.overlay_graphics,
             )
             if ass_text:
                 timeline_ass_path = work_dir / "timeline_captions.ass"
@@ -407,19 +408,14 @@ class FFmpegRenderer(VideoRenderer):
                 str(source_path),
             ]
         else:
-            if clip.is_screenshot or clip.fit_mode == "contain":
-                scale_crop = (
-                    f"scale={target_width}:{target_height}:force_original_aspect_ratio=decrease,"
-                    f"pad={target_width}:{target_height}:(ow-iw)/2:(oh-ih)/2:color=#0b1120"
-                )
-            else:
-                scale_crop = (
-                    f"scale={target_width}:{target_height}:force_original_aspect_ratio=increase,"
-                    f"crop={target_width}:{target_height}"
-                )
-            video_filter = (
-                f"[0:v]setpts=PTS/{speed:.4f},{scale_crop},"
-                f"setsar=1,fps={target_fps}{subtitle_filter},format=yuv420p[vout]"
+            video_filter = self._build_video_motion_filter(
+                clip=clip,
+                speed=speed,
+                expected_duration=expected_duration,
+                target_width=target_width,
+                target_height=target_height,
+                target_fps=target_fps,
+                subtitle_filter=subtitle_filter,
             )
             cmd = [
                 "ffmpeg",
@@ -583,6 +579,10 @@ class FFmpegRenderer(VideoRenderer):
             "radial": "radial",
             "flash_white": "fadewhite",
             "flash_black": "fadeblack",
+            "zoom_transition": "zoomin",
+            "whip_pan": "smoothleft",
+            "blur_transition": "hblur",
+            "glitch": "pixelize",
         }
 
         durations = [
@@ -679,7 +679,7 @@ class FFmpegRenderer(VideoRenderer):
             is_cancelled=is_cancelled,
         )
 
-    def _build_image_motion_filter(
+    def _build_zoompan_motion_stage(
         self,
         *,
         clip: TimelineClipSpec,
@@ -687,14 +687,26 @@ class FFmpegRenderer(VideoRenderer):
         target_height: int,
         target_fps: int,
         expected_duration: float,
-        subtitle_filter: str,
+        up_scale: float,
+        is_still_image: bool,
     ) -> str:
-        """Build deterministic, jitter-free FFmpeg zoompan motion filter for images/screenshots."""
+        """Build a shared, jitter-free FFmpeg zoompan motion pipeline for videos and stills."""
         d_frames = max(2, int(round(expected_duration * target_fps)))
-        up_w = target_width * 2
-        up_h = target_height * 2
+        denom = max(1, d_frames - 1)
+        up_w = int(round(target_width * up_scale))
+        up_h = int(round(target_height * up_scale))
+        up_w += up_w % 2
+        up_h += up_h % 2
 
-        if clip.is_screenshot or clip.fit_mode == "contain":
+        if clip.fit_mode == "blur_bg":
+            prep = (
+                f"split=2[bg][fg];"
+                f"[bg]scale={up_w}:{up_h}:force_original_aspect_ratio=increase,"
+                f"crop={up_w}:{up_h},boxblur=16:2,setsar=1[bgb];"
+                f"[fg]scale={up_w}:{up_h}:force_original_aspect_ratio=decrease,setsar=1[fgc];"
+                f"[bgb][fgc]overlay=(W-w)/2:(H-h)/2,setsar=1"
+            )
+        elif clip.is_screenshot or clip.fit_mode == "contain":
             prep = (
                 f"scale={up_w}:{up_h}:force_original_aspect_ratio=decrease,"
                 f"pad={up_w}:{up_h}:(ow-iw)/2:(oh-ih)/2:color=#0b1120,setsar=1"
@@ -709,44 +721,52 @@ class FFmpegRenderer(VideoRenderer):
         inten = max(0.05, min(1.0, clip.motion.intensity))
         fx = max(0.1, min(0.9, clip.motion.focus_x))
         fy = max(0.1, min(0.9, clip.motion.focus_y))
-        denom = max(1, d_frames - 1)
+        prog = f"min(1,on/{denom})"
 
-        if eff in ("zoom_in", "logo_reveal"):
-            z_expr = f"1+{0.18 * inten:.3f}*(on/{denom})"
-            x_expr = "iw/2-(iw/zoom/2)"
-            y_expr = "ih/2-(ih/zoom/2)"
-        elif eff == "zoom_out":
+        if clip.motion.keyframes and len(clip.motion.keyframes) >= 2:
+            z0 = max(1.0, min(1.32, clip.motion.keyframes[0].zoom))
+            z1 = max(1.0, min(1.32, clip.motion.keyframes[-1].zoom))
+            fx = max(0.1, min(0.9, clip.motion.keyframes[-1].focus_x))
+            fy = max(0.1, min(0.9, clip.motion.keyframes[-1].focus_y))
+            z_expr = f"{z0:.3f}+({z1 - z0:.3f})*{prog}"
+            x_expr = f"clip({fx:.2f}*iw-(iw/zoom/2),0,iw-iw/zoom)"
+            y_expr = f"clip({fy:.2f}*ih-(ih/zoom/2),0,ih-ih/zoom)"
+        elif eff in ("zoom_in", "push_in", "logo_reveal"):
+            z_expr = f"1+{0.18 * inten:.3f}*{prog}"
+            x_expr = f"clip({fx:.2f}*iw-(iw/zoom/2),0,iw-iw/zoom)"
+            y_expr = f"clip({fy:.2f}*ih-(ih/zoom/2),0,ih-ih/zoom)"
+        elif eff in ("zoom_out", "pull_back"):
             max_z = 1.0 + 0.18 * inten
-            z_expr = f"{max_z:.3f}-{0.18 * inten:.3f}*(on/{denom})"
-            x_expr = "iw/2-(iw/zoom/2)"
-            y_expr = "ih/2-(ih/zoom/2)"
+            z_expr = f"{max_z:.3f}-{0.18 * inten:.3f}*{prog}"
+            x_expr = f"clip({fx:.2f}*iw-(iw/zoom/2),0,iw-iw/zoom)"
+            y_expr = f"clip({fy:.2f}*ih-(ih/zoom/2),0,ih-ih/zoom)"
         elif eff == "zoom_punch":
             punch_frames = max(2, int(round(d_frames * 0.35)))
             z_expr = f"1+{0.22 * inten:.3f}*(1-min(1,on/{punch_frames}))"
             x_expr = "iw/2-(iw/zoom/2)"
             y_expr = "ih/2-(ih/zoom/2)"
-        elif eff == "pan_left":
+        elif eff in ("pan_left", "whip_pan"):
             z_expr = "1.14"
-            x_expr = f"(iw-iw/zoom)*(1-on/{denom})"
+            x_expr = f"(iw-iw/zoom)*(1-{prog})"
             y_expr = "ih/2-(ih/zoom/2)"
         elif eff == "pan_right":
             z_expr = "1.14"
-            x_expr = f"(iw-iw/zoom)*(on/{denom})"
+            x_expr = f"(iw-iw/zoom)*{prog}"
             y_expr = "ih/2-(ih/zoom/2)"
         elif eff == "pan_up":
             z_expr = "1.14"
             x_expr = "iw/2-(iw/zoom/2)"
-            y_expr = f"(ih-ih/zoom)*(1-on/{denom})"
+            y_expr = f"(ih-ih/zoom)*(1-{prog})"
         elif eff == "pan_down":
             z_expr = "1.14"
             x_expr = "iw/2-(iw/zoom/2)"
-            y_expr = f"(ih-ih/zoom)*(on/{denom})"
+            y_expr = f"(ih-ih/zoom)*{prog}"
         elif eff == "ken_burns":
-            z_expr = f"1+{0.16 * inten:.3f}*(on/{denom})"
-            x_expr = f"(iw-iw/zoom)*(0.2+0.6*(on/{denom}))"
-            y_expr = f"(ih-ih/zoom)*(0.3+0.4*(on/{denom}))"
+            z_expr = f"1+{0.16 * inten:.3f}*{prog}"
+            x_expr = f"(iw-iw/zoom)*(0.2+0.6*{prog})"
+            y_expr = f"(ih-ih/zoom)*(0.3+0.4*{prog})"
         elif eff == "screenshot_feature_zoom":
-            z_expr = f"1+{0.24 * max(0.25, inten):.3f}*(on/{denom})"
+            z_expr = f"1+{0.24 * max(0.25, inten):.3f}*{prog}"
             x_expr = f"clip({fx:.2f}*iw-(iw/zoom/2),0,iw-iw/zoom)"
             y_expr = f"clip({fy:.2f}*ih-(ih/zoom/2),0,ih-ih/zoom)"
         else:  # static_hold
@@ -754,11 +774,85 @@ class FFmpegRenderer(VideoRenderer):
             x_expr = "iw/2-(iw/zoom/2)"
             y_expr = "ih/2-(ih/zoom/2)"
 
+        zp_d = d_frames if is_still_image else 1
         return (
-            f"[0:v]{prep},"
-            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={d_frames}:s={target_width}x{target_height}:fps={target_fps}"
+            f"{prep},"
+            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':"
+            f"d={zp_d}:s={target_width}x{target_height}:fps={target_fps}"
+        )
+
+    def _build_video_motion_filter(
+        self,
+        *,
+        clip: TimelineClipSpec,
+        speed: float,
+        expected_duration: float,
+        target_width: int,
+        target_height: int,
+        target_fps: int,
+        subtitle_filter: str,
+    ) -> str:
+        """Apply smooth GPU-free time-based zoom/pan motion on video streams without jitter."""
+        eff = clip.motion.effect
+        if eff == "static_hold" and not clip.motion.keyframes:
+            if clip.fit_mode == "blur_bg":
+                scale_crop = (
+                    f"split=2[bg][fg];"
+                    f"[bg]scale={target_width}:{target_height}:force_original_aspect_ratio=increase,"
+                    f"crop={target_width}:{target_height},boxblur=16:2[bgb];"
+                    f"[fg]scale={target_width}:{target_height}:force_original_aspect_ratio=decrease[fgc];"
+                    f"[bgb][fgc]overlay=(W-w)/2:(H-h)/2"
+                )
+            elif clip.is_screenshot or clip.fit_mode == "contain":
+                scale_crop = (
+                    f"scale={target_width}:{target_height}:force_original_aspect_ratio=decrease,"
+                    f"pad={target_width}:{target_height}:(ow-iw)/2:(oh-ih)/2:color=#0b1120"
+                )
+            else:
+                scale_crop = (
+                    f"scale={target_width}:{target_height}:force_original_aspect_ratio=increase,"
+                    f"crop={target_width}:{target_height}"
+                )
+            return (
+                f"[0:v]setpts=PTS/{speed:.4f},{scale_crop},"
+                f"setsar=1,fps={target_fps}{subtitle_filter},format=yuv420p[vout]"
+            )
+
+        motion_stage = self._build_zoompan_motion_stage(
+            clip=clip,
+            target_width=target_width,
+            target_height=target_height,
+            target_fps=target_fps,
+            expected_duration=expected_duration,
+            up_scale=1.5,
+            is_still_image=False,
+        )
+        return (
+            f"[0:v]setpts=PTS/{speed:.4f},fps={target_fps},{motion_stage}"
             f"{subtitle_filter},format=yuv420p[vout]"
         )
+
+    def _build_image_motion_filter(
+        self,
+        *,
+        clip: TimelineClipSpec,
+        target_width: int,
+        target_height: int,
+        target_fps: int,
+        expected_duration: float,
+        subtitle_filter: str,
+    ) -> str:
+        """Build deterministic, jitter-free FFmpeg zoompan motion filter for images/screenshots."""
+        motion_stage = self._build_zoompan_motion_stage(
+            clip=clip,
+            target_width=target_width,
+            target_height=target_height,
+            target_fps=target_fps,
+            expected_duration=expected_duration,
+            up_scale=2.0,
+            is_still_image=True,
+        )
+        return f"[0:v]{motion_stage}{subtitle_filter},format=yuv420p[vout]"
 
     def _generate_sfx_wav(self, sfx_type: str, dur: float, out_path: Path) -> bool:
         """Synthesize clean procedural SFX locally via FFmpeg lavfi (no GPU/credits)."""

@@ -92,8 +92,34 @@ class AutoReelService:
                 max(12, int(round(dur / 5.0))),
             )
             try:
+                from sqlalchemy.orm import sessionmaker
+                from app.services.ai.gemini_vision import GeminiVisionAnalyzer
+                from app.services.video.frame_extractor import FrameExtractionService
+                from app.services.video.scene_detector import VideoSceneDetector
+                from app.models.video_analysis import AnalysisStage
+
                 settings.ANALYSIS_MAX_FRAMES = adaptive_frames
-                analysis_service.enqueue_asset_analysis(db, asset.id, storage=storage)
+                fp = analysis_service.compute_content_fingerprint(asset)
+                rec = VideoAnalysis(
+                    asset_id=asset.id,
+                    status=AnalysisStatus.PENDING.value,
+                    stage=AnalysisStage.QUEUED.value,
+                    progress_percent=0,
+                    content_fingerprint=fp,
+                    analysis_version=1,
+                )
+                db.add(rec)
+                db.commit()
+                db.refresh(rec)
+                temp_sf = sessionmaker(bind=db.get_bind(), autoflush=False, autocommit=False)
+                analysis_service.execute_analysis_job(
+                    rec.id,
+                    temp_sf,
+                    storage,
+                    VideoSceneDetector(),
+                    FrameExtractionService(),
+                    GeminiVisionAnalyzer(),
+                )
             finally:
                 settings.ANALYSIS_MAX_FRAMES = orig_max_frames
 

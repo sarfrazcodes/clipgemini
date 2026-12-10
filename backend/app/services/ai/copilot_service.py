@@ -5,7 +5,7 @@ from typing import Any
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,7 @@ from app.services.ai.project_context_builder import (
     ProjectContextBuilder,
     ProjectContextSnapshot,
 )
+from app.services.ai.structured_output import run_gemini_structured_with_recovery
 from app.services.project_service import get_project_or_404
 from app.services.studio_conversation_service import append_studio_message
 from app.services.transcription.subtitle_service import SubtitleSyncService
@@ -44,6 +45,8 @@ logger = get_logger(__name__)
 
 
 class _GeminiCopilotPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     assistant_reply: str = Field(min_length=1)
     operations: list[CopilotOperation] = Field(default_factory=list)
 
@@ -104,10 +107,12 @@ class CopilotService:
             {
                 "asset_id": a.id,
                 "filename": a.original_filename,
+                "asset_role": a.asset_role,
                 "duration_seconds": a.duration_seconds,
                 "content_type": a.content_type,
             }
             for a in assets
+            if (a.asset_role or "other") != "reference_reel"
         ]
 
         mode_instruction = (
@@ -142,30 +147,40 @@ class CopilotService:
             "4. Never invent shell commands, FFmpeg flags, or unknown asset IDs."
         )
 
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=[prompt],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=_GeminiCopilotPlan,
-                    temperature=0.2,
-                ),
-            )
-            parsed = _GeminiCopilotPlan.model_validate_json(response.text or "")
-            return parsed.assistant_reply.strip(), parsed.operations
-        except genai_errors.APIError as exc:
-            raise AppException(
-                f"AI Copilot Gemini error: {exc}",
-                status_code=502,
-                error_code="gemini_api_error",
-            ) from exc
-        except Exception as exc:
-            raise AppException(
-                f"AI Copilot returned an invalid response: {exc}",
-                status_code=502,
-                error_code="invalid_gemini_response",
-            ) from exc
+        valid_clip_ids = {c.id for c in current_plan.clips}
+        valid_asset_ids = {
+            a.id for a in assets if (a.asset_role or "other") != "reference_reel"
+        }
+        valid_caption_ids = {c.caption_id for c in current_plan.captions}
+
+        def _validate_ops_semantics(parsed: _GeminiCopilotPlan) -> None:
+            for idx, op in enumerate(parsed.operations):
+                if op.op == "add_clip" and (not op.asset_id or op.asset_id not in valid_asset_ids):
+                    raise ValidationError(
+                        f"operations[{idx}].asset_id '{op.asset_id}' is missing or forbidden (e.g. reference_reel)."
+                    )
+                if op.op in ("remove_clip", "reorder_clip", "trim_clip", "set_playback_speed", "set_clip_volume", "mute_clip"):
+                    if not op.clip_id or op.clip_id not in valid_clip_ids:
+                        raise ValidationError(
+                            f"operations[{idx}].clip_id '{op.clip_id}' does not exist on the active timeline."
+                        )
+                if op.op == "edit_caption" and (not op.caption_id or op.caption_id not in valid_caption_ids):
+                    raise ValidationError(
+                        f"operations[{idx}].caption_id '{op.caption_id}' does not exist."
+                    )
+
+        parsed, _ = run_gemini_structured_with_recovery(
+            client=client,
+            model_name=model_name,
+            contents=[prompt],
+            response_model=_GeminiCopilotPlan,
+            temperature=0.2,
+            error_code="invalid_gemini_response",
+            error_prefix="AI Copilot returned an invalid response",
+            semantic_validator=_validate_ops_semantics,
+            max_attempts=2,
+        )
+        return parsed.assistant_reply.strip(), parsed.operations
 
 
 def list_copilot_history(db: Session, project_id: str) -> list[CopilotMessageRead]:
@@ -211,6 +226,10 @@ def apply_copilot_operations(
             if not op.asset_id or op.asset_id not in assets_by_id:
                 raise ValidationError(f"Unknown asset_id '{op.asset_id}' in add_clip.")
             asset = assets_by_id[op.asset_id]
+            if (asset.asset_role or "other") == "reference_reel":
+                raise ValidationError(
+                    f"Asset '{asset.original_filename}' is a style reference reel and cannot be added as source footage."
+                )
             dur = asset.duration_seconds or 5.0
             s_start = op.source_start_sec if op.source_start_sec is not None else 0.0
             s_end = op.source_end_sec if op.source_end_sec is not None else dur
@@ -319,8 +338,12 @@ def apply_copilot_operations(
                 target_cap.manually_edited = True
 
         elif op.op == "add_captions_from_transcripts":
-            # Preserve manually_edited captions; generate missing ones from completed transcripts
-            manual_caps = [c for c in captions if c.manually_edited]
+            # Preserve real manually_edited captions (ignore "New caption" placeholders)
+            manual_caps = [
+                c
+                for c in captions
+                if c.manually_edited and c.text.strip().lower() != "new caption"
+            ]
             sub_svc = SubtitleSyncService()
             generated_caps: list[CaptionItemSpec] = []
             style_id = op.style_id or updated.subtitles.style_id
@@ -382,6 +405,10 @@ def apply_copilot_operations(
                             words=cue_words,
                         )
                     )
+            if not generated_caps and not manual_caps:
+                raise ValidationError(
+                    "Cannot populate captions: none of the clips on the timeline have a completed speech transcription. Run transcription first."
+                )
             captions = sorted(
                 [*manual_caps, *generated_caps],
                 key=lambda c: c.start_time,

@@ -13,6 +13,7 @@ from app.core.logging import get_logger
 from app.models.media_asset import MediaAsset
 from app.models.render_job import RenderJob, RenderJobStage, RenderJobStatus
 from app.models.transcription import TranscriptionStatus
+from app.rendering.creative_pipeline import CreativeRenderPipeline
 from app.rendering.ffmpeg_renderer import FFmpegRenderer, RenderCancelledError
 from app.rendering.validator import RenderValidator
 from app.schemas.editing_plan import EditingPlanDocument
@@ -102,6 +103,7 @@ def process_next_render_job(
     validator: RenderValidator | None = None,
 ) -> str | None:
     """Claim and execute a single pending render job. Returns job_id if one ran."""
+    custom_renderer = renderer
     renderer = renderer or FFmpegRenderer()
     validator = validator or RenderValidator()
 
@@ -199,18 +201,36 @@ def process_next_render_job(
                         TranscriptWord.model_validate(w) for w in chosen_words
                     ]
 
-        output_info = renderer.render_job(
-            job_id=job.id,
-            project_id=job.project_id,
-            plan=plan_doc,
-            asset_paths=asset_paths,
-            storage=storage,
-            captions_enabled=job.captions_enabled,
-            subtitle_style=subtitle_style,
-            transcripts_by_asset_id=transcripts_by_asset_id,
-            on_progress=on_progress,
-            is_cancelled=is_cancelled,
-        )
+        if custom_renderer is not None:
+            output_info = renderer.render_job(
+                job_id=job.id,
+                project_id=job.project_id,
+                plan=plan_doc,
+                asset_paths=asset_paths,
+                storage=storage,
+                captions_enabled=job.captions_enabled,
+                subtitle_style=subtitle_style,
+                transcripts_by_asset_id=transcripts_by_asset_id,
+                on_progress=on_progress,
+                is_cancelled=is_cancelled,
+            )
+        else:
+            output_info = CreativeRenderPipeline(
+                validator=validator,
+                ffmpeg_renderer=renderer,
+            ).execute_render(
+                job_id=job.id,
+                project_id=job.project_id,
+                plan=plan_doc,
+                assets_by_id=assets_by_id,
+                asset_paths=asset_paths,
+                storage=storage,
+                captions_enabled=job.captions_enabled,
+                subtitle_style=subtitle_style,
+                transcripts_by_asset_id=transcripts_by_asset_id,
+                on_progress=on_progress,
+                is_cancelled=is_cancelled,
+            )
 
         if is_cancelled():
             storage.delete_file(output_info["output_storage_key"])

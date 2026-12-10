@@ -23,6 +23,8 @@ CopilotOpType = Literal[
 class CopilotOperation(BaseModel):
     """Canonical structured operation emitted by AI Copilot and validated before execution."""
 
+    model_config = ConfigDict(extra="forbid")
+
     op: CopilotOpType = Field(description="Operation type to apply to the shared timeline.")
     clip_id: str | None = Field(
         default=None,
@@ -120,3 +122,6 @@ class CopilotChatResponse(BaseModel):
     assistant_message: CopilotMessageRead
     plan: EditingPlanRead | None = None
     applied_operations: list[CopilotOperation] = Field(default_factory=list)
+    lifecycle_status: Literal["planned", "validated", "applied", "failed"] = "applied"
+    correlation_id: str | None = None
+    warnings: list[str] = Field(default_factory=list)

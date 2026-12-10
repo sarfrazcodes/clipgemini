@@ -134,3 +134,13 @@ def get_project_analysis(
     db: Session = Depends(get_db),
 ) -> ProjectAnalysisResponse:
     return analysis_service.get_project_analyses(db, project_id)
+
+
+@router.get("/projects/{project_id}/footage-catalogue")
+def get_project_footage_catalogue(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.video.footage_catalogue_service import UnifiedFootageCatalogueService
+
+    return UnifiedFootageCatalogueService().build_project_catalogue(db, project_id)

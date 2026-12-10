@@ -69,3 +69,6 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Cloned reference repositories (must never ship in production builds)
+tools/reference-repos/

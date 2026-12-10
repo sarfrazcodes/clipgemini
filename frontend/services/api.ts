@@ -37,11 +37,22 @@ import type {
   TranscriptionRead,
 } from "@/types/transcription";
 import type {
+  AIAgentProviderStatus,
   AutoCreateReelRequest,
   AutoCreateReelResponse,
   CopilotSuggestionsResponse,
+  CreativeDirectorRequest,
+  DirectorLifecycleStatus,
   GitHubRepoAnalysisRead,
+  MotionRecipeDefinition,
+  ReferenceReelStatusResponse,
+  StockCandidateItem,
+  StockCreditsManifestResponse,
+  StockProviderStatus,
+  StockQuerySuggestion,
+  StockSearchResponse,
   StorageHealthRead,
+  StructuredErrorDetails,
   StudioAssetRequestRead,
   TtsGenerateResponse,
   TtsVoiceRead,
@@ -53,30 +64,47 @@ const API_BASE_URL = (
 
 export class ApiError extends Error {
   status: number;
+  code?: string;
+  details?: StructuredErrorDetails;
 
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    details?: StructuredErrorDetails
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
-async function extractErrorMessage(response: Response): Promise<string> {
+async function extractErrorPayload(response: Response): Promise<{
+  message: string;
+  code?: string;
+  details?: StructuredErrorDetails;
+}> {
   try {
     const body = await response.json();
     if (body?.error?.message) {
-      return String(body.error.message);
+      return {
+        message: String(body.error.message),
+        code: body.error.code ? String(body.error.code) : undefined,
+        details: body.error.details as StructuredErrorDetails | undefined,
+      };
     }
     if (typeof body?.detail === "string") {
-      return body.detail;
+      return { message: body.detail };
     }
     if (Array.isArray(body?.detail) && body.detail[0]?.msg) {
-      return String(body.detail[0].msg);
+      return { message: String(body.detail[0].msg) };
     }
   } catch {
     // Ignore JSON parse failure and fall back to status text
   }
-  return `Request failed with status ${response.status}`;
+  return { message: `Request failed with status ${response.status}` };
 }
 
 function parseXhrError(xhr: XMLHttpRequest): string {
@@ -109,8 +137,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    const message = await extractErrorMessage(response);
-    throw new ApiError(message, response.status);
+    const errPayload = await extractErrorPayload(response);
+    throw new ApiError(
+      errPayload.message,
+      response.status,
+      errPayload.code,
+      errPayload.details
+    );
   }
 
   if (response.status === 204) {
@@ -159,12 +192,14 @@ export const apiClient = {
   uploadProjectAsset: (
     projectId: string,
     file: File,
-    onProgress: (percent: number) => void
+    onProgress: (percent: number) => void,
+    assetRole?: string
   ): UploadRequestHandle => {
     const xhr = new XMLHttpRequest();
 
     const promise = new Promise<MediaAsset>((resolve, reject) => {
-      xhr.open("POST", `${API_BASE_URL}/api/v1/projects/${projectId}/assets`);
+      const qs = assetRole ? `?asset_role=${encodeURIComponent(assetRole)}` : "";
+      xhr.open("POST", `${API_BASE_URL}/api/v1/projects/${projectId}/assets${qs}`);
 
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && event.total > 0) {
@@ -443,4 +478,118 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  reorderProjectAssets: (projectId: string, assetIds: string[]) =>
+    request<MediaAsset[]>(`/api/v1/projects/${projectId}/assets/reorder`, {
+      method: "POST",
+      body: JSON.stringify({ asset_ids: assetIds }),
+    }),
+  getReferenceReel: (projectId: string) =>
+    request<ReferenceReelStatusResponse>(
+      `/api/v1/projects/${projectId}/reference-reel`
+    ),
+  uploadReferenceReel: (
+    projectId: string,
+    file: File,
+    onProgress: (percent: number) => void
+  ): { promise: Promise<ReferenceReelStatusResponse>; abort: () => void } => {
+    const xhr = new XMLHttpRequest();
+    const promise = new Promise<ReferenceReelStatusResponse>((resolve, reject) => {
+      xhr.open(
+        "POST",
+        `${API_BASE_URL}/api/v1/projects/${projectId}/reference-reel`
+      );
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) {
+          onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          onProgress(100);
+          try {
+            resolve(JSON.parse(xhr.responseText) as ReferenceReelStatusResponse);
+          } catch {
+            reject(new ApiError("Invalid JSON response from reference upload.", xhr.status));
+          }
+        } else {
+          reject(new ApiError("Reference upload failed.", xhr.status));
+        }
+      };
+      xhr.onerror = () => reject(new ApiError("Network error during reference upload.", 0));
+      xhr.onabort = () => reject(new ApiError("Reference upload cancelled.", 0));
+      const formData = new FormData();
+      formData.append("file", file);
+      xhr.send(formData);
+    });
+    return { promise, abort: () => xhr.abort() };
+  },
+  analyzeReferenceReel: (projectId: string, force = false) =>
+    request<ReferenceReelStatusResponse>(
+      `/api/v1/projects/${projectId}/reference-reel/analyze?force=${force ? "true" : "false"}`,
+      { method: "POST" }
+    ),
+  deleteReferenceReel: (projectId: string) =>
+    request<void>(`/api/v1/projects/${projectId}/reference-reel`, {
+      method: "DELETE",
+    }),
+  listStockProviders: () => request<StockProviderStatus[]>("/api/v1/stock/providers"),
+  suggestStockQueries: (projectId: string, prompt = "") =>
+    request<StockQuerySuggestion[]>(
+      `/api/v1/projects/${projectId}/stock/suggest-queries`,
+      {
+        method: "POST",
+        body: JSON.stringify({ prompt, max_queries: 6 }),
+      }
+    ),
+  searchStockMedia: (
+    projectId: string,
+    payload: {
+      query: string;
+      media_type?: "all" | "video" | "image";
+      orientation?: "all" | "portrait" | "landscape" | "square";
+      providers?: string[] | null;
+      limit?: number;
+    }
+  ) =>
+    request<StockSearchResponse>(`/api/v1/projects/${projectId}/stock/search`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  selectStockMedia: (
+    projectId: string,
+    candidate: StockCandidateItem,
+    assetRole = "stock_media"
+  ) =>
+    request<{ asset: MediaAsset; provenance: Record<string, unknown> }>(
+      `/api/v1/projects/${projectId}/stock/select`,
+      {
+        method: "POST",
+        body: JSON.stringify({ candidate, asset_role: assetRole }),
+      }
+    ),
+  getStockCredits: (projectId: string) =>
+    request<StockCreditsManifestResponse>(
+      `/api/v1/projects/${projectId}/stock/credits`
+    ),
+  runCreativeDirector: (projectId: string, payload: CreativeDirectorRequest) =>
+    request<{
+      project_id: string;
+      correlation_id: string;
+      schema_version: string;
+      lifecycle_status: DirectorLifecycleStatus;
+      plan: EditingPlanRead;
+      mode: string;
+      reference_inspired: boolean;
+      captions_generated_count: number;
+      missing_transcript_asset_ids: string[];
+      suggested_stock_queries: StockQuerySuggestion[];
+      stock_assets_added: string[];
+      warnings: string[];
+    }>(`/api/v1/projects/${projectId}/creative-director/plan`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listMotionRecipes: () =>
+    request<MotionRecipeDefinition[]>("/api/v1/ai/motion-recipes"),
+  listAiProviders: () => request<AIAgentProviderStatus[]>("/api/v1/ai/providers"),
 };

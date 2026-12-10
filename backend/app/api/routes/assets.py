@@ -10,6 +10,7 @@ from app.database.session import get_db
 from app.models.media_asset import MediaAsset
 from app.schemas.media_asset import (
     AssetCatalogueResponse,
+    AssetReorderRequest,
     AssetRoleUpdateRequest,
     MediaAssetRead,
 )
@@ -49,17 +50,19 @@ def _iter_file_range(file_path: Path, start: int, end: int):
 async def upload_project_asset(
     project_id: str,
     file: UploadFile = File(...),
+    asset_role: str = Query(default="other"),
     db: Session = Depends(get_db),
     storage: StorageProvider = Depends(get_storage_provider),
     analyzer: VideoAnalyzer = Depends(get_video_analyzer),
 ) -> MediaAsset:
-    """Upload a single video clip to a project."""
+    """Upload a video, image, audio, or reference reel asset to a project."""
     return await asset_service.upload_project_video(
         db=db,
         project_id=project_id,
         upload_file=file,
         storage=storage,
         analyzer=analyzer,
+        asset_role=asset_role,
     )
 
 
@@ -98,6 +101,16 @@ def get_project_asset_catalogue(
         counts_by_role=data["counts_by_role"],
         assets=[MediaAssetRead.model_validate(a) for a in data["assets"]],
     )
+
+
+@router.post("/projects/{project_id}/assets/reorder", response_model=list[MediaAssetRead])
+def reorder_project_assets(
+    project_id: str,
+    payload: AssetReorderRequest,
+    db: Session = Depends(get_db),
+) -> list[MediaAsset]:
+    """Persist display ordering for uploaded source videos and project assets."""
+    return asset_service.reorder_project_assets(db, project_id, payload.asset_ids)
 
 
 @router.patch("/assets/{asset_id}/role", response_model=MediaAssetRead)

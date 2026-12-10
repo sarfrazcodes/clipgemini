@@ -9,6 +9,8 @@ export interface MediaAsset {
   width: number | null;
   height: number | null;
   resolution: string | null;
+  orientation?: "portrait" | "landscape" | "square" | null;
+  has_audio?: boolean;
   frame_rate: number | null;
   video_codec: string | null;
   audio_codec: string | null;

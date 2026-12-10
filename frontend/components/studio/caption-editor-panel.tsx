@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Captions, Merge, Plus, Scissors, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStudioStore } from "@/stores/studio-store";
@@ -37,10 +38,29 @@ export function CaptionEditorPanel({
     generateCaptionsFromTranscripts,
   } = useStudioStore();
 
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
   const selectedCaption =
     selectedItem?.kind === "caption"
       ? planDoc.captions.find((c) => c.caption_id === selectedItem.id) ?? null
       : null;
+
+  const hasCompletedTranscript = planDoc.clips.some(
+    (c) =>
+      c.item_type === "video" &&
+      transcriptsByAssetId[c.asset_id]?.status === "completed"
+  );
+
+  function handleSyncTranscripts(mode: "roman" | "original") {
+    const res = generateCaptionsFromTranscripts(transcriptsByAssetId, mode);
+    if (res.generatedCount === 0) {
+      setSyncNotice(
+        "No completed speech transcriptions found for timeline clips. Transcribe source footage first."
+      );
+    } else {
+      setSyncNotice(`Synced ${res.generatedCount} real spoken caption cue(s).`);
+    }
+  }
 
   return (
     <div className="flex h-64 shrink-0 flex-col border-t border-zinc-800 bg-[#111114]">
@@ -53,18 +73,14 @@ export function CaptionEditorPanel({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              generateCaptionsFromTranscripts(transcriptsByAssetId, "roman")
-            }
+            onClick={() => handleSyncTranscripts("roman")}
             className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
           >
             Use Roman Hindi
           </button>
           <button
             type="button"
-            onClick={() =>
-              generateCaptionsFromTranscripts(transcriptsByAssetId, "original")
-            }
+            onClick={() => handleSyncTranscripts("original")}
             className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
           >
             Use Original Script
@@ -105,6 +121,13 @@ export function CaptionEditorPanel({
           </button>
         </div>
       </div>
+
+      {(syncNotice || (planDoc.clips.some((c) => c.item_type === "video") && !hasCompletedTranscript)) && (
+        <div className="border-b border-amber-800/40 bg-amber-950/30 px-3 py-1.5 text-[11px] text-amber-200">
+          {syncNotice ||
+            "No completed speech transcriptions found for active video clips. Transcribe source videos on the left panel before syncing speech captions."}
+        </div>
+      )}
 
       <div className="flex flex-1 overflow-hidden">
         {/* Caption List */}

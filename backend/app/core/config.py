@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     # Background processing
     REDIS_URL: str = ""
 
+    # Stock media discovery (official APIs)
+    PIXABAY_API_KEY: str = ""
+    PEXELS_API_KEY: str = ""
+    WIKIMEDIA_USER_AGENT: str = "ClipGemini/1.0 (https://github.com/sarfrazcodes/clipgemini)"
+    STOCK_SEARCH_CACHE_TTL_SECONDS: int = 900
+
     # Upload limits
     MAX_CLIPS_PER_PROJECT: int = 15
     MAX_VIDEOS_PER_PROJECT: int = 20
@@ -97,10 +103,15 @@ class Settings(BaseSettings):
     RENDER_MIN_FREE_DISK_MB: int = 500
     RENDER_STALE_JOB_MINUTES: int = 30
 
+    # HyperFrames motion-graphics composition adapter (Apache-2.0, feature-flagged)
+    ENABLE_HYPERFRAMES_RENDER: bool = False
+    HYPERFRAMES_CLI_VERSION: str = "0.10.32"
+    HYPERFRAMES_BROWSER_PATH: str = "/usr/bin/google-chrome"
+
     @property
     def max_video_size_bytes(self) -> int:
         if self.STORAGE_BACKEND.lower() == "supabase":
-            return min(self.MAX_SINGLE_FILE_MB, 50) * 1024 * 1024
+            return min(self.MAX_VIDEO_SIZE_MB, self.MAX_SINGLE_FILE_MB, 50) * 1024 * 1024
         return self.MAX_VIDEO_SIZE_MB * 1024 * 1024
 
     @property

@@ -38,9 +38,6 @@ class RenderValidator:
                 f"Output dimensions {plan.width}x{plan.height} do not match aspect ratio {plan.aspect_ratio}."
             )
 
-        if plan.background_music is not None and plan.background_music.asset_id:
-            raise ValidationError("Background music mixing is not supported yet.")
-
         # Check available disk space
         storage_root.mkdir(parents=True, exist_ok=True)
         free_bytes = shutil.disk_usage(storage_root).free
@@ -87,6 +84,10 @@ class RenderValidator:
                 raise ValidationError(
                     f"Source asset '{clip.asset_id}' does not belong to project '{project_id}'."
                 )
+            if (asset.asset_role or "other") == "reference_reel":
+                raise ValidationError(
+                    f"Asset '{asset.original_filename}' is a style reference reel and cannot be rendered as source footage unless explicitly converted."
+                )
 
             source_path = asset_paths.get(clip.asset_id)
             if source_path is None or not source_path.is_file():
@@ -116,6 +117,10 @@ class RenderValidator:
             if bg_asset.project_id != project_id:
                 raise ValidationError(
                     f"Background music asset '{bg_id}' does not belong to project '{project_id}'."
+                )
+            if (bg_asset.asset_role or "other") == "reference_reel":
+                raise ValidationError(
+                    "Reference reel audio cannot be used in the final rendered output."
                 )
             bg_path = asset_paths.get(bg_id)
             if bg_path is None or not bg_path.is_file():
